@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+*.npy
+*.npz
+*.tar.gz
+*Zone.Identifier
+models/
+data/
