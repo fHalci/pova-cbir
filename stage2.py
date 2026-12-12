@@ -20,7 +20,7 @@ matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import numpy as np
 
-from extract_sift import DiskSIFT
+from extract_sift import DiskSIFT, MultiDiskSIFT
 from geom_verify import to_rootsift, verify_pair
 from lsh_eval import DATA, configdataset, hamming_ranks, load, map_mh
 
@@ -58,22 +58,26 @@ def rerank_shortlist(shortlist_row, inliers_row, min_inliers):
     return shortlist_row[order], inliers_row[order]
 
 
-def build_base_ranking(ds, mode):
+def build_base_ranking(ds, mode, distractors=None):
     """Return full (N, Q) baseline ranking and (Q, K_avail) shortlist."""
     feat_dir = os.path.join(DATA, 'features', ds)
     if mode == 'exact':
         db, q = load(ds)
+        if distractors:
+            distr = np.load(os.path.join(DATA, 'features', distractors, 'db_gem.npy'))
+            db = np.concatenate([db, distr])
         full = np.argsort(-(db @ q.T), axis=0).astype(np.int64)
         shortlist = full[:200, :].T.copy()
         return full, shortlist
 
     if mode == 'stage1_itq128':
-        sl_path = os.path.join(feat_dir, 'ranks_stage1_itq128.npy')
+        suffix = f'_{distractors}' if distractors else ''
+        sl_path = os.path.join(feat_dir, f'ranks_stage1_itq128{suffix}.npy')
         shortlist = np.load(sl_path).astype(np.int64)  # (Q, K2_saved)
         q_cnt, k_saved = shortlist.shape
 
         codes_path = os.path.join(feat_dir, 'codes_itq_128_train-cross.npy')
-        if os.path.isfile(codes_path):
+        if not distractors and os.path.isfile(codes_path):
             dbc = np.load(codes_path)
             db, q = load(ds)
             # Reconstruct Hamming tail beyond top-K2 without changing top-K2
@@ -88,6 +92,9 @@ def build_base_ranking(ds, mode):
                 tail_src = np.argsort(-(db @ q.T), axis=0)
         else:
             db, q = load(ds)
+            if distractors:
+                distr = np.load(os.path.join(DATA, 'features', distractors, 'db_gem.npy'))
+                db = np.concatenate([db, distr])
             tail_src = np.argsort(-(db @ q.T), axis=0)
 
         n_db = tail_src.shape[0]
@@ -102,33 +109,41 @@ def build_base_ranking(ds, mode):
     raise ValueError(f'Unknown shortlist mode: {mode}')
 
 
-def run_dataset_shortlist(ds, mode, k2_list, min_inliers_list, default_min_inl, ratio, thresh, max_iters):
+def run_dataset_shortlist(ds, mode, k2_list, min_inliers_list, default_min_inl,
+                          ratio, thresh, max_iters, method='own_fast', max_kp=1000, distractors=None):
     cfg = configdataset(ds, os.path.join(DATA, 'test'))
     gnd = cfg['gnd']
     feat_dir = os.path.join(DATA, 'features', ds)
     sift_dir = os.path.join(feat_dir, 'sift')
 
-    db_sift = DiskSIFT(sift_dir, prefix='db')
+    if distractors:
+        distr_sift = os.path.join(DATA, 'features', distractors, 'sift')
+        db_sift = MultiDiskSIFT([sift_dir, distr_sift], prefix='db')
+        offsets_kb = db_sift.offsets_nbytes / 1024.0
+    else:
+        db_sift = DiskSIFT(sift_dir, prefix='db')
+        offsets_kb = db_sift.offsets.nbytes / 1024.0
     q_sift = DiskSIFT(sift_dir, prefix='q')
     sift_kb = db_sift.disk_bytes_per_image / 1024.0
-    offsets_kb = db_sift.offsets.nbytes / 1024.0
 
-    full_base, shortlist = build_base_ranking(ds, mode)
+    full_base, shortlist = build_base_ranking(ds, mode, distractors=distractors)
     nq, k_avail = shortlist.shape
     valid_k2 = [k for k in sorted(k2_list) if k <= k_avail]
     max_k2 = max(valid_k2)
+    bail = min(min_inliers_list) if method in ('own_fast', '1pair') else 0
 
     # Preload query RootSIFT (70 small queries, ~9 MB total)
     q_feats = []
     for qi in range(nq):
         q_kp, q_desc = q_sift.get(qi)
-        q_feats.append((q_kp, to_rootsift(q_desc)))
+        q_feats.append((q_kp[:max_kp], to_rootsift(q_desc[:max_kp])))
 
     # Warm-up (not timed)
     for j in range(min(5, max_k2)):
         dkp, ddesc = db_sift.get(int(shortlist[0, j]))
-        verify_pair(q_feats[0][0], q_feats[0][1], dkp, to_rootsift(ddesc),
-                    ratio=ratio, thresh=thresh, max_iters=max_iters, method='own', seed=j)
+        verify_pair(q_feats[0][0], q_feats[0][1], dkp[:max_kp], to_rootsift(ddesc[:max_kp]),
+                    ratio=ratio, thresh=thresh, max_iters=max_iters,
+                    method=method, min_inliers_bail=bail, seed=j)
 
     inliers = np.zeros((nq, max_k2), dtype=np.int32)
     t_load = np.zeros((nq, max_k2), dtype=np.float64)
@@ -141,12 +156,15 @@ def run_dataset_shortlist(ds, mode, k2_list, min_inliers_list, default_min_inl, 
             did = int(shortlist[qi, j])
             t0 = time.perf_counter()
             db_kp, db_desc = db_sift.get(did)
+            if max_kp < len(db_kp):
+                db_kp = db_kp[:max_kp]
+                db_desc = db_desc[:max_kp]
             db_rs = to_rootsift(db_desc)
             t1 = time.perf_counter()
 
             res = verify_pair(q_kp, q_rs, db_kp, db_rs,
                               ratio=ratio, thresh=thresh, max_iters=max_iters,
-                              method='own', seed=qi * 1000 + j)
+                              method=method, min_inliers_bail=bail, seed=qi * 1000 + j)
             t_load[qi, j] = (t1 - t0) * 1000.0
             t_match[qi, j] = res['t_match_ms']
             t_ransac[qi, j] = res['t_ransac_ms']
@@ -188,9 +206,10 @@ def run_dataset_shortlist(ds, mode, k2_list, min_inliers_list, default_min_inl, 
         r_row, i_row = rerank_shortlist(shortlist[qi, :save_k], inliers[qi, :save_k], default_min_inl)
         out_ranks[qi] = r_row
         out_inl[qi] = i_row
-    np.save(os.path.join(feat_dir, f'ranks_stage2_{mode}_k{save_k}.npy'), out_ranks)
-    np.save(os.path.join(feat_dir, f'inliers_stage2_{mode}_k{save_k}.npy'), out_inl)
-    print(f'>> Saved ranks_stage2_{mode}_k{save_k}.npy and inliers_stage2_{mode}_k{save_k}.npy')
+    suffix = f'_{distractors}' if distractors else ''
+    np.save(os.path.join(feat_dir, f'ranks_stage2_{mode}{suffix}_k{save_k}.npy'), out_ranks)
+    np.save(os.path.join(feat_dir, f'inliers_stage2_{mode}{suffix}_k{save_k}.npy'), out_inl)
+    print(f'>> Saved ranks_stage2_{mode}{suffix}_k{save_k}.npy and inliers_stage2_{mode}{suffix}_k{save_k}.npy')
     return rows
 
 
@@ -256,6 +275,9 @@ def main():
     ap.add_argument('--ratio', type=float, default=0.8)
     ap.add_argument('--thresh', type=float, default=15.0)
     ap.add_argument('--max-iters', type=int, default=500)
+    ap.add_argument('--method', default='own_fast', choices=['own', 'own_fast', '1pair'])
+    ap.add_argument('--max-kp', type=int, default=1000)
+    ap.add_argument('--distractors', default=None, help='e.g. r1m_10k')
     args = ap.parse_args()
 
     k2_list = [int(x) for x in re.split(r'[,\s]+', args.k2_list) if x.strip()]
@@ -267,18 +289,20 @@ def main():
         for mode in shortlists:
             all_rows.extend(run_dataset_shortlist(
                 ds, mode, k2_list, min_inl_list, args.default_min_inliers,
-                args.ratio, args.thresh, args.max_iters
+                args.ratio, args.thresh, args.max_iters,
+                method=args.method, max_kp=args.max_kp, distractors=args.distractors
             ))
 
     os.makedirs('results', exist_ok=True)
-    csv_path = 'results/stage2_k2_sweep.csv'
+    suffix = f'_{args.distractors}' if args.distractors else ''
+    csv_path = f'results/stage2_k2_sweep{suffix}.csv'
     with open(csv_path, 'w', encoding='utf-8') as f:
         f.write('dataset,shortlist,K2,min_inliers,mAP_M,mAP_H,mP10_M,mP10_H,'
                 'ms_load,ms_match,ms_ransac,ms_total,sift_kB_per_img\n')
         for r in all_rows:
             f.write(','.join(f'{x:.3f}' if isinstance(x, float) else str(x) for x in r) + '\n')
     print(f'\n>> Saved {csv_path}')
-    plot_k2_sweep(all_rows, args.default_min_inliers, 'results/stage2_k2_plot.png')
+    plot_k2_sweep(all_rows, args.default_min_inliers, f'results/stage2_k2_plot{suffix}.png')
 
 
 if __name__ == '__main__':

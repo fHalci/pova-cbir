@@ -162,6 +162,32 @@ class DiskSIFT:
         return np.array(self.kp[lo:hi], copy=True), np.array(self.desc[lo:hi], copy=True)
 
 
+class MultiDiskSIFT:
+    """Concatenated DiskSIFT across test + distractor datasets (ID >= N_test -> distractor)."""
+
+    def __init__(self, sift_dirs, prefix='db', local_cache_dir='/content/sift_cache'):
+        self.parts = [DiskSIFT(d, prefix=prefix, local_cache_dir=local_cache_dir) for d in sift_dirs]
+        self.offsets = np.cumsum([0] + [len(p) for p in self.parts])
+
+    def __len__(self):
+        return int(self.offsets[-1])
+
+    @property
+    def offsets_nbytes(self):
+        return sum(p.offsets.nbytes for p in self.parts)
+
+    @property
+    def disk_bytes_per_image(self):
+        total = sum(p.disk_bytes_per_image * len(p) for p in self.parts)
+        return total / max(1, len(self))
+
+    def get(self, idx):
+        idx = int(idx)
+        part_i = int(np.searchsorted(self.offsets[1:], idx, side='right'))
+        local_idx = idx - int(self.offsets[part_i])
+        return self.parts[part_i].get(local_idx)
+
+
 def _list_images(root, list_file):
     if list_file:
         with open(list_file, encoding='utf-8') as f:
