@@ -6,3 +6,8 @@ __pycache__/
 *Zone.Identifier
 models/
 data/
+
+proposal.pdf
+TODO.json
+colab/
+colab_run.ps1

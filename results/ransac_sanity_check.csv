@@ -1,0 +1,7 @@
+dataset,method,pair_type,n_pairs,matches_mean,matches_median,inliers_mean,inliers_median,pass_rate_pct,ms_match_median,ms_ransac_median
+roxford5k,own,easy,68,31.559,22.500,14.221,4.000,23.529,15.298,8.589
+roxford5k,own,hard,70,20.543,16.000,6.086,3.000,15.714,15.840,13.630
+roxford5k,own,negative,140,12.150,10.000,2.757,3.000,0.000,15.549,10.664
+roxford5k,cv2,easy,68,31.559,22.500,14.147,4.000,23.529,14.283,0.463
+roxford5k,cv2,hard,70,20.543,16.000,6.000,3.500,11.429,14.759,0.419
+roxford5k,cv2,negative,140,12.150,10.000,2.950,3.000,0.000,14.403,0.331

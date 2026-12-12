@@ -1,0 +1,285 @@
+# @file stage2.py
+# @author Matej Koscelnik (xkosce01)
+# @brief Geometric verification & re-ranking of stage-1 shortlists
+#        (exact GeM and stage1_itq128) using RootSIFT + custom affine RANSAC.
+#        Sweeps K2 in {25, 50, 100, 200} and min_inliers in {8, 12, 15, 20},
+#        reports mAP (Medium/Hard), mP@10, median per-query latency (load/match/RANSAC),
+#        RAM and disk bytes/image, and saves:
+#          data/features/<dataset>/ranks_stage2_<shortlist>_k100.npy   (Q, 100) int32
+#          data/features/<dataset>/inliers_stage2_<shortlist>_k100.npy (Q, 100) int32
+#          results/stage2_k2_sweep.csv
+#          results/stage2_k2_plot.png
+
+import argparse
+import os
+import re
+import time
+
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+import numpy as np
+
+from extract_sift import DiskSIFT
+from geom_verify import to_rootsift, verify_pair
+from lsh_eval import DATA, configdataset, hamming_ranks, load, map_mh
+
+
+def mp_at_k(ranks, gnd, k=10):
+    """Mean Precision@K for Medium and Hard protocols (in %), excluding junk."""
+    p_m, p_h = [], []
+    for i, g in enumerate(gnd):
+        junk = set(map(int, g['junk']))
+        easy = set(map(int, g['easy']))
+        hard = set(map(int, g['hard']))
+
+        ok_m = easy | hard
+        rel_m = [int(idx) for idx in ranks[:, i] if int(idx) not in junk][:k]
+        if rel_m:
+            p_m.append(sum(1 for idx in rel_m if idx in ok_m) / float(len(rel_m)))
+
+        junk_h = junk | easy
+        rel_h = [int(idx) for idx in ranks[:, i] if int(idx) not in junk_h][:k]
+        if rel_h:
+            p_h.append(sum(1 for idx in rel_h if idx in hard) / float(len(rel_h)))
+    return 100.0 * float(np.mean(p_m)), 100.0 * float(np.mean(p_h))
+
+
+def rerank_shortlist(shortlist_row, inliers_row, min_inliers):
+    """Put verified candidates (inliers >= min_inliers) first by (-inliers, orig_pos)."""
+    k2 = len(shortlist_row)
+    verified = [j for j in range(k2) if inliers_row[j] >= min_inliers]
+    if not verified:
+        return shortlist_row.copy(), inliers_row.copy()
+    verified.sort(key=lambda j: (-int(inliers_row[j]), j))
+    ver_set = set(verified)
+    unverified = [j for j in range(k2) if j not in ver_set]
+    order = verified + unverified
+    return shortlist_row[order], inliers_row[order]
+
+
+def build_base_ranking(ds, mode):
+    """Return full (N, Q) baseline ranking and (Q, K_avail) shortlist."""
+    feat_dir = os.path.join(DATA, 'features', ds)
+    if mode == 'exact':
+        db, q = load(ds)
+        full = np.argsort(-(db @ q.T), axis=0).astype(np.int64)
+        shortlist = full[:200, :].T.copy()
+        return full, shortlist
+
+    if mode == 'stage1_itq128':
+        sl_path = os.path.join(feat_dir, 'ranks_stage1_itq128.npy')
+        shortlist = np.load(sl_path).astype(np.int64)  # (Q, K2_saved)
+        q_cnt, k_saved = shortlist.shape
+
+        codes_path = os.path.join(feat_dir, 'codes_itq_128_train-cross.npy')
+        if os.path.isfile(codes_path):
+            dbc = np.load(codes_path)
+            db, q = load(ds)
+            # Reconstruct Hamming tail beyond top-K2 without changing top-K2
+            from hashing import load_model, encode
+            train_other = 'rparis6k' if ds == 'roxford5k' else 'roxford5k'
+            model_path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                      'models', f'itq_128_train-{train_other}.npz')
+            if os.path.isfile(model_path):
+                qc = encode(q, load_model(model_path))
+                tail_src = hamming_ranks(qc, dbc)
+            else:
+                tail_src = np.argsort(-(db @ q.T), axis=0)
+        else:
+            db, q = load(ds)
+            tail_src = np.argsort(-(db @ q.T), axis=0)
+
+        n_db = tail_src.shape[0]
+        full = np.empty((n_db, q_cnt), dtype=np.int64)
+        for qi in range(q_cnt):
+            head = shortlist[qi]
+            rest = tail_src[:, qi]
+            rest = rest[~np.isin(rest, head)]
+            full[:, qi] = np.concatenate([head, rest])
+        return full, shortlist
+
+    raise ValueError(f'Unknown shortlist mode: {mode}')
+
+
+def run_dataset_shortlist(ds, mode, k2_list, min_inliers_list, default_min_inl, ratio, thresh, max_iters):
+    cfg = configdataset(ds, os.path.join(DATA, 'test'))
+    gnd = cfg['gnd']
+    feat_dir = os.path.join(DATA, 'features', ds)
+    sift_dir = os.path.join(feat_dir, 'sift')
+
+    db_sift = DiskSIFT(sift_dir, prefix='db')
+    q_sift = DiskSIFT(sift_dir, prefix='q')
+    sift_kb = db_sift.disk_bytes_per_image / 1024.0
+    offsets_kb = db_sift.offsets.nbytes / 1024.0
+
+    full_base, shortlist = build_base_ranking(ds, mode)
+    nq, k_avail = shortlist.shape
+    valid_k2 = [k for k in sorted(k2_list) if k <= k_avail]
+    max_k2 = max(valid_k2)
+
+    # Preload query RootSIFT (70 small queries, ~9 MB total)
+    q_feats = []
+    for qi in range(nq):
+        q_kp, q_desc = q_sift.get(qi)
+        q_feats.append((q_kp, to_rootsift(q_desc)))
+
+    # Warm-up (not timed)
+    for j in range(min(5, max_k2)):
+        dkp, ddesc = db_sift.get(int(shortlist[0, j]))
+        verify_pair(q_feats[0][0], q_feats[0][1], dkp, to_rootsift(ddesc),
+                    ratio=ratio, thresh=thresh, max_iters=max_iters, method='own', seed=j)
+
+    inliers = np.zeros((nq, max_k2), dtype=np.int32)
+    t_load = np.zeros((nq, max_k2), dtype=np.float64)
+    t_match = np.zeros((nq, max_k2), dtype=np.float64)
+    t_ransac = np.zeros((nq, max_k2), dtype=np.float64)
+
+    for qi in range(nq):
+        q_kp, q_rs = q_feats[qi]
+        for j in range(max_k2):
+            did = int(shortlist[qi, j])
+            t0 = time.perf_counter()
+            db_kp, db_desc = db_sift.get(did)
+            db_rs = to_rootsift(db_desc)
+            t1 = time.perf_counter()
+
+            res = verify_pair(q_kp, q_rs, db_kp, db_rs,
+                              ratio=ratio, thresh=thresh, max_iters=max_iters,
+                              method='own', seed=qi * 1000 + j)
+            t_load[qi, j] = (t1 - t0) * 1000.0
+            t_match[qi, j] = res['t_match_ms']
+            t_ransac[qi, j] = res['t_ransac_ms']
+            inliers[qi, j] = res['n_inliers']
+
+    rows = []
+    # Baseline K2 = 0
+    m0, h0 = map_mh(full_base, gnd)
+    mp10_m0, mp10_h0 = mp_at_k(full_base, gnd, k=10)
+    print(f'\n>> {ds} [{mode}] (SIFT disk={sift_kb:.1f} kB/img, offsets RAM={offsets_kb:.1f} kB):')
+    print(f'   K2=  0 (baseline)       | mAP M/H = {m0:5.2f} / {h0:5.2f} | mP@10 M/H = {mp10_m0:5.2f} / {mp10_h0:5.2f}')
+    rows.append((ds, mode, 0, 0, m0, h0, mp10_m0, mp10_h0, 0.0, 0.0, 0.0, 0.0, sift_kb))
+
+    for k2 in valid_k2:
+        med_load = float(np.median(t_load[:, :k2].sum(axis=1)))
+        med_match = float(np.median(t_match[:, :k2].sum(axis=1)))
+        med_ransac = float(np.median(t_ransac[:, :k2].sum(axis=1)))
+        med_total = med_load + med_match + med_ransac
+
+        for min_inl in min_inliers_list:
+            full_reranked = full_base.copy()
+            for qi in range(nq):
+                new_head, _ = rerank_shortlist(shortlist[qi, :k2], inliers[qi, :k2], min_inl)
+                full_reranked[:k2, qi] = new_head
+            m, h = map_mh(full_reranked, gnd)
+            mp_m, mp_h = mp_at_k(full_reranked, gnd, k=10)
+            mark = '*' if min_inl == default_min_inl else ' '
+            print(f'  {mark}K2={k2:3d}, min_inl={min_inl:2d}     | mAP M/H = {m:5.2f} / {h:5.2f} | '
+                  f'mP@10 = {mp_m:5.2f} / {mp_h:5.2f} | med ms: load={med_load:5.1f} match={med_match:5.1f} '
+                  f'ransac={med_ransac:5.1f} total={med_total:5.1f}')
+            rows.append((ds, mode, k2, min_inl, m, h, mp_m, mp_h,
+                         med_load, med_match, med_ransac, med_total, sift_kb))
+
+    # Save K2=100 (or max_k2) re-ranked shortlist for downstream alpha-QE
+    save_k = min(100, max_k2)
+    out_ranks = np.empty((nq, save_k), dtype=np.int32)
+    out_inl = np.empty((nq, save_k), dtype=np.int32)
+    for qi in range(nq):
+        r_row, i_row = rerank_shortlist(shortlist[qi, :save_k], inliers[qi, :save_k], default_min_inl)
+        out_ranks[qi] = r_row
+        out_inl[qi] = i_row
+    np.save(os.path.join(feat_dir, f'ranks_stage2_{mode}_k{save_k}.npy'), out_ranks)
+    np.save(os.path.join(feat_dir, f'inliers_stage2_{mode}_k{save_k}.npy'), out_inl)
+    print(f'>> Saved ranks_stage2_{mode}_k{save_k}.npy and inliers_stage2_{mode}_k{save_k}.npy')
+    return rows
+
+
+def plot_k2_sweep(rows, default_min_inl, out_png):
+    fig, axes = plt.subplots(1, 2, figsize=(12, 4.8))
+    ax_map, ax_lat = axes
+
+    colors = {'roxford5k': '#1f77b4', 'rparis6k': '#d62728'}
+    for ds in sorted({r[0] for r in rows}):
+        sub_base = [r for r in rows if r[0] == ds and r[1] == 'exact' and r[2] == 0]
+        sub = [r for r in rows if r[0] == ds and r[1] == 'exact' and r[2] > 0 and r[3] == default_min_inl]
+        sub.sort(key=lambda r: r[2])
+        if not sub or not sub_base:
+            continue
+        k2s = [r[2] for r in sub]
+        m_vals = [r[4] for r in sub]
+        h_vals = [r[5] for r in sub]
+        c = colors.get(ds, 'black')
+
+        ax_map.plot(k2s, m_vals, marker='o', color=c, label=f'{ds} Medium')
+        ax_map.plot(k2s, h_vals, marker='s', linestyle='--', color=c, label=f'{ds} Hard')
+        ax_map.axhline(sub_base[0][4], color=c, linestyle=':', alpha=0.5)
+        ax_map.axhline(sub_base[0][5], color=c, linestyle=':', alpha=0.5)
+
+        if ds == 'roxford5k':
+            loads = np.array([r[8] for r in sub])
+            matches = np.array([r[9] for r in sub])
+            ransacs = np.array([r[10] for r in sub])
+            x = np.arange(len(k2s))
+            ax_lat.bar(x, loads, label='Disk load + RootSIFT', color='#4c72b0')
+            ax_lat.bar(x, matches, bottom=loads, label='RootSIFT match', color='#dd8452')
+            ax_lat.bar(x, ransacs, bottom=loads + matches, label='Affine RANSAC', color='#55a868')
+            ax_lat.set_xticks(x)
+            ax_lat.set_xticklabels([str(k) for k in k2s])
+
+    ax_map.set_title(f'Stage 2 mAP vs K2 (exact shortlist, min_inliers={default_min_inl})')
+    ax_map.set_xlabel('Shortlist size K2')
+    ax_map.set_ylabel('mAP (%)')
+    ax_map.grid(True, alpha=0.3)
+    ax_map.legend(fontsize=8)
+
+    ax_lat.set_title('Stage 2 Median Latency per Query (ROxford5k)')
+    ax_lat.set_xlabel('Shortlist size K2')
+    ax_lat.set_ylabel('Median latency (ms / query)')
+    ax_lat.grid(True, axis='y', alpha=0.3)
+    ax_lat.legend(fontsize=8)
+
+    fig.tight_layout()
+    os.makedirs(os.path.dirname(out_png) or '.', exist_ok=True)
+    fig.savefig(out_png, dpi=150)
+    plt.close(fig)
+    print(f'>> Saved plot to {out_png}')
+
+
+def main():
+    ap = argparse.ArgumentParser(description='T3 #33 & #40: Stage 2 geometric re-ranking and K2 sweep.')
+    ap.add_argument('--datasets', default='roxford5k,rparis6k')
+    ap.add_argument('--shortlist', default='exact,stage1_itq128',
+                    help='comma-separated shortlist sources: exact,stage1_itq128')
+    ap.add_argument('--k2-list', default='25,50,100,200')
+    ap.add_argument('--min-inliers-list', default='8,12,15,20')
+    ap.add_argument('--default-min-inliers', type=int, default=12)
+    ap.add_argument('--ratio', type=float, default=0.8)
+    ap.add_argument('--thresh', type=float, default=15.0)
+    ap.add_argument('--max-iters', type=int, default=500)
+    args = ap.parse_args()
+
+    k2_list = [int(x) for x in re.split(r'[,\s]+', args.k2_list) if x.strip()]
+    min_inl_list = [int(x) for x in re.split(r'[,\s]+', args.min_inliers_list) if x.strip()]
+    shortlists = [s.strip() for s in re.split(r'[,\s]+', args.shortlist) if s.strip()]
+
+    all_rows = []
+    for ds in [d.strip() for d in re.split(r'[,\s]+', args.datasets) if d.strip()]:
+        for mode in shortlists:
+            all_rows.extend(run_dataset_shortlist(
+                ds, mode, k2_list, min_inl_list, args.default_min_inliers,
+                args.ratio, args.thresh, args.max_iters
+            ))
+
+    os.makedirs('results', exist_ok=True)
+    csv_path = 'results/stage2_k2_sweep.csv'
+    with open(csv_path, 'w', encoding='utf-8') as f:
+        f.write('dataset,shortlist,K2,min_inliers,mAP_M,mAP_H,mP10_M,mP10_H,'
+                'ms_load,ms_match,ms_ransac,ms_total,sift_kB_per_img\n')
+        for r in all_rows:
+            f.write(','.join(f'{x:.3f}' if isinstance(x, float) else str(x) for x in r) + '\n')
+    print(f'\n>> Saved {csv_path}')
+    plot_k2_sweep(all_rows, args.default_min_inliers, 'results/stage2_k2_plot.png')
+
+
+if __name__ == '__main__':
+    main()
