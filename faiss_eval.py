@@ -186,9 +186,12 @@ def main():
                 }
             )
 
-    with open(args.out_csv, "w", newline="") as f:
+    os.makedirs(os.path.dirname(args.out_csv), exist_ok=True)
+    file_exists = os.path.exists(args.out_csv)
+    with open(args.out_csv, "a", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=results[0].keys())
-        writer.writeheader()
+        if not file_exists:
+            writer.writeheader()
         writer.writerows(results)
 
     print(f"Saved {len(results)} rows to {args.out_csv}")
