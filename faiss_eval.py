@@ -35,18 +35,20 @@ def evaluate_ranks(ranks, gnd, k_recall=1000, ranks_exact=None):
     gnd_hard = [{"ok": g["hard"], "junk": np.concatenate([g["junk"], g["easy"]])} for g in gnd]
     map_hard, _, mp_hard, _ = compute_map(ranks, gnd_hard, kappas=[10])
 
-    # Recall@K1 against exact GeM top-100 (or top-K1)
-    recall_k1 = np.nan
-    if ranks_exact is not None:
-        Q = ranks.shape[1]
-        gt_top = ranks_exact[:, :100]  # top-100 exact GeM neighbors
+    # Recall
+    Q = ranks.shape[1]
+    hits = 0.0
+    valid_q = 0
+    for q in range(Q):
+        ok = np.concatenate([np.asarray(gnd[q]["easy"], dtype=int), np.asarray(gnd[q]["hard"], dtype=int)])
+        if len(ok) == 0:
+            continue
 
-        hits = 0
-        for q in range(Q):
-            retrieved = set(ranks[:k_recall, q].tolist())
-            hits += len(retrieved.intersection(gt_top[q].tolist())) / len(gt_top[q])
+        valid_q += 1
+        retrieved = set(ranks[:k_recall, q].tolist())
+        hits += len(retrieved.intersection(ok.tolist())) / len(ok)
 
-        recall_k1 = hits / Q
+    recall_k1 = hits / valid_q if valid_q > 0 else np.nan
 
     return {
         "mAP_M": map_med * 100,
