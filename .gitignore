@@ -12,3 +12,8 @@ proposal.pdf
 TODO.json
 colab/
 colab_run.ps1
+.stubs/
+.vscode/
+pyrightconfig.json
+pyrefly.toml
+summary.html

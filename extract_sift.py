@@ -30,7 +30,7 @@ _WORKER_NFEATURES = 1000
 def _init_worker(nfeatures):
     global _WORKER_SIFT, _WORKER_NFEATURES
     _WORKER_NFEATURES = nfeatures
-    _WORKER_SIFT = cv2.SIFT_create(nfeatures=nfeatures)
+    _WORKER_SIFT = cv2.SIFT.create(nfeatures=nfeatures)
 
 
 def extract_one(task):
@@ -48,7 +48,7 @@ def extract_one(task):
         if x2 > x1 and y2 > y1:
             img = img[y1:y2, x1:x2]
 
-    sift = _WORKER_SIFT if _WORKER_SIFT is not None else cv2.SIFT_create(nfeatures=_WORKER_NFEATURES)
+    sift = _WORKER_SIFT if _WORKER_SIFT is not None else cv2.SIFT.create(nfeatures=_WORKER_NFEATURES)
     kps, desc = sift.detectAndCompute(img, None)
     if not kps or desc is None or len(kps) == 0:
         return np.empty((0, 4), dtype=np.float32), np.empty((0, 128), dtype=np.uint8)
@@ -162,11 +162,75 @@ class DiskSIFT:
         return np.array(self.kp[lo:hi], copy=True), np.array(self.desc[lo:hi], copy=True)
 
 
-class MultiDiskSIFT:
-    """Concatenated DiskSIFT across test + distractor datasets (ID >= N_test -> distractor)."""
+class OnTheFlySIFT:
+    """On-demand SIFT extractor from raw image files (0 disk feature storage, 0 RAM index)."""
 
-    def __init__(self, sift_dirs, prefix='db', local_cache_dir='/content/sift_cache'):
-        self.parts = [DiskSIFT(d, prefix=prefix, local_cache_dir=local_cache_dir) for d in sift_dirs]
+    def __init__(self, img_root, list_file, nfeatures=1000, cache=True):
+        self.img_root = os.path.expanduser(img_root)
+        self.paths = [
+            os.path.normpath(os.path.join(self.img_root, rel))
+            for rel in _list_images(self.img_root, os.path.expanduser(list_file) if list_file else None)
+        ]
+        self.nfeatures = nfeatures
+        self.sift = cv2.SIFT.create(nfeatures=nfeatures)
+        self.cache = cache
+        self._cache = {}
+        self._extract_ms = {}
+
+    def __len__(self):
+        return len(self.paths)
+
+    @property
+    def offsets_nbytes(self):
+        return 0
+
+    @property
+    def disk_bytes_per_image(self):
+        return 0.0
+
+    def get_timed(self, idx):
+        """Return (kp_float32, desc_uint8, uncached_extract_ms)."""
+        idx = int(idx)
+        if idx in self._cache:
+            kp, desc = self._cache[idx]
+            return kp, desc, self._extract_ms[idx]
+
+        t0 = time.perf_counter()
+        img = cv2.imread(self.paths[idx], cv2.IMREAD_GRAYSCALE)
+        if img is None:
+            kp_arr = np.empty((0, 4), dtype=np.float32)
+            desc_arr = np.empty((0, 128), dtype=np.uint8)
+        else:
+            kps, desc = self.sift.detectAndCompute(img, None)
+            if not kps or desc is None or len(kps) == 0:
+                kp_arr = np.empty((0, 4), dtype=np.float32)
+                desc_arr = np.empty((0, 128), dtype=np.uint8)
+            else:
+                if len(kps) > self.nfeatures:
+                    order = np.argsort([-kp.response for kp in kps])[:self.nfeatures]
+                    kps = [kps[i] for i in order]
+                    desc = desc[order]
+                kp_arr = np.array([[kp.pt[0], kp.pt[1], kp.size, kp.angle] for kp in kps], dtype=np.float32)
+                desc_arr = np.clip(np.round(desc), 0, 255).astype(np.uint8)
+        dt_ms = (time.perf_counter() - t0) * 1000.0
+        self._extract_ms[idx] = dt_ms
+        if self.cache:
+            self._cache[idx] = (kp_arr, desc_arr)
+        return kp_arr, desc_arr, dt_ms
+
+    def get(self, idx):
+        kp, desc, _ = self.get_timed(idx)
+        return kp, desc
+
+
+class MultiDiskSIFT:
+    """Concatenated SIFT providers across test + distractor datasets (ID >= N_test -> distractor)."""
+
+    def __init__(self, sift_sources, prefix='db', local_cache_dir='/content/sift_cache'):
+        self.parts = [
+            DiskSIFT(d, prefix=prefix, local_cache_dir=local_cache_dir) if isinstance(d, str) else d
+            for d in sift_sources
+        ]
         self.offsets = np.cumsum([0] + [len(p) for p in self.parts])
 
     def __len__(self):
@@ -174,12 +238,23 @@ class MultiDiskSIFT:
 
     @property
     def offsets_nbytes(self):
-        return sum(p.offsets.nbytes for p in self.parts)
+        return sum(p.offsets_nbytes if hasattr(p, 'offsets_nbytes') else p.offsets.nbytes for p in self.parts)
 
     @property
     def disk_bytes_per_image(self):
         total = sum(p.disk_bytes_per_image * len(p) for p in self.parts)
         return total / max(1, len(self))
+
+    def get_timed(self, idx):
+        idx = int(idx)
+        part_i = int(np.searchsorted(self.offsets[1:], idx, side='right'))
+        local_idx = idx - int(self.offsets[part_i])
+        part = self.parts[part_i]
+        if hasattr(part, 'get_timed'):
+            return part.get_timed(local_idx)
+        t0 = time.perf_counter()
+        kp, desc = part.get(local_idx)
+        return kp, desc, (time.perf_counter() - t0) * 1000.0
 
     def get(self, idx):
         idx = int(idx)

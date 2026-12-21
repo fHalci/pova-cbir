@@ -20,7 +20,7 @@ matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import numpy as np
 
-from extract_sift import DiskSIFT, MultiDiskSIFT
+from extract_sift import DiskSIFT, MultiDiskSIFT, OnTheFlySIFT
 from geom_verify import to_rootsift, verify_pair
 from lsh_eval import DATA, configdataset, hamming_ranks, load, map_mh
 
@@ -110,15 +110,25 @@ def build_base_ranking(ds, mode, distractors=None):
 
 
 def run_dataset_shortlist(ds, mode, k2_list, min_inliers_list, default_min_inl,
-                          ratio, thresh, max_iters, method='own_fast', max_kp=1000, distractors=None):
+                          ratio, thresh, max_iters, method='own_fast', max_kp=1000,
+                          distractors=None, distractor_sift_mode='disk',
+                          distractor_img_root='~/r1m', distractor_list=None):
     cfg = configdataset(ds, os.path.join(DATA, 'test'))
     gnd = cfg['gnd']
     feat_dir = os.path.join(DATA, 'features', ds)
     sift_dir = os.path.join(feat_dir, 'sift')
 
     if distractors:
-        distr_sift = os.path.join(DATA, 'features', distractors, 'sift')
-        db_sift = MultiDiskSIFT([sift_dir, distr_sift], prefix='db')
+        if distractor_sift_mode == 'onthefly':
+            list_path = distractor_list
+            if not list_path:
+                cand1 = os.path.join(DATA, 'features', distractors, 'images.txt')
+                cand2 = os.path.join(os.path.expanduser(distractor_img_root), f'{distractors}.txt')
+                list_path = cand1 if os.path.isfile(cand1) else cand2
+            distr_src = OnTheFlySIFT(distractor_img_root, list_path, nfeatures=max_kp, cache=True)
+        else:
+            distr_src = os.path.join(DATA, 'features', distractors, 'sift')
+        db_sift = MultiDiskSIFT([sift_dir, distr_src], prefix='db')
         offsets_kb = db_sift.offsets_nbytes / 1024.0
     else:
         db_sift = DiskSIFT(sift_dir, prefix='db')
@@ -155,17 +165,27 @@ def run_dataset_shortlist(ds, mode, k2_list, min_inliers_list, default_min_inl,
         for j in range(max_k2):
             did = int(shortlist[qi, j])
             t0 = time.perf_counter()
-            db_kp, db_desc = db_sift.get(did)
-            if max_kp < len(db_kp):
-                db_kp = db_kp[:max_kp]
-                db_desc = db_desc[:max_kp]
-            db_rs = to_rootsift(db_desc)
-            t1 = time.perf_counter()
+            if hasattr(db_sift, 'get_timed'):
+                db_kp, db_desc, raw_load_ms = db_sift.get_timed(did)
+                t_rs0 = time.perf_counter()
+                if max_kp < len(db_kp):
+                    db_kp = db_kp[:max_kp]
+                    db_desc = db_desc[:max_kp]
+                db_rs = to_rootsift(db_desc)
+                rs_ms = (time.perf_counter() - t_rs0) * 1000.0
+                load_ms = raw_load_ms + rs_ms
+            else:
+                db_kp, db_desc = db_sift.get(did)
+                if max_kp < len(db_kp):
+                    db_kp = db_kp[:max_kp]
+                    db_desc = db_desc[:max_kp]
+                db_rs = to_rootsift(db_desc)
+                load_ms = (time.perf_counter() - t0) * 1000.0
 
             res = verify_pair(q_kp, q_rs, db_kp, db_rs,
                               ratio=ratio, thresh=thresh, max_iters=max_iters,
                               method=method, min_inliers_bail=bail, seed=qi * 1000 + j)
-            t_load[qi, j] = (t1 - t0) * 1000.0
+            t_load[qi, j] = load_ms
             t_match[qi, j] = res['t_match_ms']
             t_ransac[qi, j] = res['t_ransac_ms']
             inliers[qi, j] = res['n_inliers']
@@ -278,6 +298,9 @@ def main():
     ap.add_argument('--method', default='own_fast', choices=['own', 'own_fast', '1pair'])
     ap.add_argument('--max-kp', type=int, default=1000)
     ap.add_argument('--distractors', default=None, help='e.g. r1m_10k')
+    ap.add_argument('--distractor-sift-mode', default='disk', choices=['disk', 'onthefly'])
+    ap.add_argument('--distractor-img-root', default='~/r1m')
+    ap.add_argument('--distractor-list', default=None)
     args = ap.parse_args()
 
     k2_list = [int(x) for x in re.split(r'[,\s]+', args.k2_list) if x.strip()]
@@ -290,7 +313,10 @@ def main():
             all_rows.extend(run_dataset_shortlist(
                 ds, mode, k2_list, min_inl_list, args.default_min_inliers,
                 args.ratio, args.thresh, args.max_iters,
-                method=args.method, max_kp=args.max_kp, distractors=args.distractors
+                method=args.method, max_kp=args.max_kp, distractors=args.distractors,
+                distractor_sift_mode=args.distractor_sift_mode,
+                distractor_img_root=args.distractor_img_root,
+                distractor_list=args.distractor_list,
             ))
 
     os.makedirs('results', exist_ok=True)

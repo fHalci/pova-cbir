@@ -131,7 +131,7 @@ def ransac_affine(pts_q, pts_db, thresh=15.0, max_iters=500, confidence=0.995, s
             if w3 >= 1.0 - 1e-12:
                 break
             if w3 > 1e-9:
-                est = int(math.ceil(log_1_conf / math.log(1.0 - w3)))
+                est = math.ceil(log_1_conf / math.log(1.0 - w3))
                 if est < adaptive_max:
                     adaptive_max = max(est, it)
 
@@ -218,7 +218,7 @@ def ransac_affine_fast(pts_q, pts_db, thresh=15.0, max_iters=500, confidence=0.9
             if w3 >= 1.0 - 1e-12:
                 break
             if w3 > 1e-9:
-                est = int(math.ceil(log_1_conf / math.log(1.0 - w3)))
+                est = math.ceil(log_1_conf / math.log(1.0 - w3))
                 if est < adaptive_max:
                     adaptive_max = max(est, it)
 
@@ -418,7 +418,7 @@ def _save_sanity_plot(cfg, q_idx, pos_id, neg_id, q_sift, db_sift, ratio, thresh
     def draw_panel(img2, kp2, res, label, use_inliers):
         dm = to_dmatches(res['q_idx'], res['db_idx'], res['inlier_mask'] if use_inliers else None)
         vis = cv2.drawMatches(
-            q_img, q_ckp, img2, kp2, dm[:80], None,
+            q_img, q_ckp, img2, kp2, dm[:80], np.empty((0, 0), dtype=np.uint8),
             flags=cv2.DrawMatchesFlags_NOT_DRAW_SINGLE_POINTS,
         )
         h = 340
@@ -563,6 +563,7 @@ def run_verify_fast():
 
     n_u, aff, mask = ransac_1pair_affine(kp_q, kp_db, thresh=15.0)
     assert n_u == n_in, f'Expected {n_in} inliers from 1pair, got {n_u}'
+    assert aff is not None, 'Expected affine matrix from 1pair'
     err = float(np.max(np.abs(aff - A_true)))
     assert err < 1e-4, f'Affine recovery error too high: {err}'
     print(f'>> ransac_1pair_affine synthetic 30deg+scale+shear: OK ({n_u}/{n_in} inliers, max err={err:.2e})')

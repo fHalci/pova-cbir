@@ -97,7 +97,7 @@ def main():
     pos_img = load_gray_cropped(cfg['im_fname'](cfg, pos_id))
     neg_img = load_gray_cropped(cfg['im_fname'](cfg, neg_id))
 
-    sift = cv2.SIFT_create(nfeatures=args.nfeatures)
+    sift = cv2.SIFT.create(nfeatures=args.nfeatures)
     q_kp, q_desc = sift.detectAndCompute(q_img, None)
     p_kp, p_desc = sift.detectAndCompute(pos_img, None)
     n_kp, n_desc = sift.detectAndCompute(neg_img, None)
@@ -115,11 +115,11 @@ def main():
     print(f'   Negative (id={neg_id:4d}): {len(n_kp)} keypoints -> {len(neg_matches)} RootSIFT matches')
 
     vis_pos = cv2.drawMatches(
-        q_img, q_kp, pos_img, p_kp, pos_matches[:60], None,
+        q_img, q_kp, pos_img, p_kp, pos_matches[:60], np.empty((0, 0), dtype=np.uint8),
         flags=cv2.DrawMatchesFlags_NOT_DRAW_SINGLE_POINTS,
     )
     vis_neg = cv2.drawMatches(
-        q_img, q_kp, neg_img, n_kp, neg_matches[:60], None,
+        q_img, q_kp, neg_img, n_kp, neg_matches[:60], np.empty((0, 0), dtype=np.uint8),
         flags=cv2.DrawMatchesFlags_NOT_DRAW_SINGLE_POINTS,
     )
 
