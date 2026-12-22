@@ -1,19 +1,10 @@
 # @file stage1.py
 # @author Filip Halčišák (xhalci02)
-# @brief Stage 1 of the retrieval system as it runs online, on the real descriptors:
-#          1. only the packed binary codes of the database are kept in RAM,
-#          2. Hamming search (XOR + popcount) and selection of the top-K1 candidates
-#             without sorting the whole database (argpartition),
-#          3. the float GeM descriptors are read from disk (memory-mapped .npy) only for
-#             the K1 candidates and the candidates are re-scored by exact cosine similarity,
-#          4. the top-K2 shortlist is saved for stage 2 (RANSAC re-ranking).
-#        Reports recall@K1, recall@K2 and mAP of the stage-1 output, the time of every step
-#        per query and the RAM of the index; verifies the Hamming distances bit by bit.
-#        The hashing model is the one trained by itq_eval.py (models/<method>_<b>_train-*.npz).
-#        Output: data/features/<dataset>/ranks_stage1_<method><b>[_<distractors>].npy  (Q, K2) int32
-#                data/features/<dataset>/scores_stage1_<method><b>[_<distractors>].npy (Q, K2) float32
-#                results/stage1.csv (appended)
-#        Distractor IDs follow the test images: ID >= N_test is distractor ID - N_test.
+# @brief Online stage 1: Hamming top-K1 over binary codes in RAM, exact GeM re-scoring
+#        of the candidates read from disk, top-K2 shortlist saved for stage 2.
+#        Model: models/<method>_<b>_train-*.npz (itq_eval.py or train_hash.py).
+#        Output: data/features/<dataset>/ranks_stage1_*.npy, scores_stage1_*.npy (Q, K2),
+#                results/stage1.csv. Distractor IDs follow the test images.
 
 import os, time, argparse
 import numpy as np
@@ -90,7 +81,7 @@ def check_bits(index, qcodes, n=3):
 def main():
     ap = argparse.ArgumentParser(description='Online stage 1: Hamming top-K1 + GeM re-scoring from disk.')
     ap.add_argument('--datasets', default='roxford5k,rparis6k')
-    ap.add_argument('--method', default='itq', choices=['itq', 'pca-sign', 'lsh'])
+    ap.add_argument('--method', default='itq', choices=['itq', 'pca-sign', 'lsh', 'learned'])
     ap.add_argument('--bits', type=int, default=128)
     ap.add_argument('--train', default='sfm120k', help='training set name in the model file name')
     ap.add_argument('--distractors', default=None, help='e.g. r1m_100k')
