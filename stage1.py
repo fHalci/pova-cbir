@@ -4,7 +4,9 @@
 #        of the candidates read from disk, top-K2 shortlist saved for stage 2.
 #        Model: models/<method>_<b>_train-*.npz (itq_eval.py or train_hash.py).
 #        Output: data/features/<dataset>/ranks_stage1_*.npy, scores_stage1_*.npy (Q, K2),
-#                results/stage1.csv. Distractor IDs follow the test images.
+#                ranks_stage1_full_*.npy (N, Q) = whole stage-1 ranking (re-scored K1, then
+#                Hamming order) for evaluation, results/stage1.csv.
+#                Distractor IDs follow the test images.
 
 import os, time, argparse
 import numpy as np
@@ -50,16 +52,20 @@ class HammingIndex:
 
     def __init__(self, codes):
         self.codes = np.ascontiguousarray(codes)                       # (N, b/8) uint8
-        self.words = self.codes.view(np.uint64) if self.codes.shape[1] % 8 == 0 else None
+        self.cols = (np.ascontiguousarray(self.codes.view(np.uint64).T)
+                     if self.codes.shape[1] % 8 == 0 else None)
 
     @property
     def nbytes(self):
         return self.codes.nbytes
 
     def distances(self, qcode):
-        if self.words is not None:                                     # 8 bytes at once
+        if self.cols is not None:                                      # 8 bytes at once
             q = np.ascontiguousarray(qcode).view(np.uint64)
-            return np.bitwise_count(self.words ^ q).sum(axis=1, dtype=np.uint32)
+            d = np.bitwise_count(self.cols[0] ^ q[0]).astype(np.uint32)
+            for j in range(1, len(self.cols)):
+                d += np.bitwise_count(self.cols[j] ^ q[j])
+            return d
         return np.bitwise_count(self.codes ^ qcode).sum(axis=1, dtype=np.uint32)
 
     def topk(self, qcode, k):
@@ -112,6 +118,7 @@ def main():
         ranks = np.empty((len(q), args.k2), dtype=np.int32)
         scores = np.empty((len(q), args.k2), dtype=np.float32)
         full = np.empty((len(vecs), len(q)), dtype=np.int64)          # only for mAP, not timed
+        rng = np.random.default_rng(0)                                 # random order of Hamming ties
         for i in range(len(q)):
             t0 = time.perf_counter()
             qc = encode(q[i:i + 1], model)[0]
@@ -127,7 +134,7 @@ def main():
                 T[key].append(dt * 1000)
             ranks[i], scores[i] = cand[order[:args.k2]], s[order[:args.k2]]
             # evaluation only: re-scored K1 first, the rest of the database in Hamming order
-            rest = np.argsort(d, kind='stable')
+            rest = np.argsort(d.astype(np.int64) * len(d) + rng.permutation(len(d)))
             rest = rest[~np.isin(rest, cand)]
             full[:, i] = np.concatenate([cand[order], rest])
 
@@ -135,6 +142,7 @@ def main():
         out = os.path.join(DATA, 'features', ds)
         np.save(os.path.join(out, f'ranks_stage1_{tag}.npy'), ranks)
         np.save(os.path.join(out, f'scores_stage1_{tag}.npy'), scores)
+        np.save(os.path.join(out, f'ranks_stage1_full_{tag}.npy'), full.astype(np.int32))
 
         M, H = map_mh(full, gnd)
         r1, r2 = recall_at(full, gnd, args.k1), recall_at(full, gnd, args.k2)
@@ -146,7 +154,8 @@ def main():
         print(f'  mAP M / H = {M:.2f} / {H:.2f}, recall@K1 = {r1:.1f} %, recall@K2 = {r2:.1f} %')
         print('  ms/query (median): ' + ', '.join(f'{k} {v:.2f}' for k, v in med.items())
               + f', total {total:.2f}')
-        print(f'  saved ranks_stage1_{tag}.npy ({len(q)}, {args.k2}) for stage 2')
+        print(f'  saved ranks_stage1_{tag}.npy ({len(q)}, {args.k2}) for stage 2 and '
+              f'ranks_stage1_full_{tag}.npy ({len(vecs)}, {len(q)}) for evaluation')
         rows.append((ds, len(vecs), args.method, args.bits, args.k1, args.k2, M, H, r1, r2,
                      index.nbytes / 1e6, med['encode'], med['hamming'], med['disk'], med['rescore'], total))
 
