@@ -159,7 +159,7 @@ def main():
     # fmt: on
 
     feat_dir = os.path.join(args.features_dir, args.dataset)
-    cross_ds = "roxford5k" if args.dataset == "rparis6k" else "rparis6k"
+    train_tag = "sfm120k"
     ds_label = f"{args.dataset}+10k" if args.use_r1m else args.dataset
 
     db_gem = np.load(os.path.join(feat_dir, "db_gem.npy")).astype(np.float32)
@@ -273,8 +273,8 @@ def main():
     # Custom Pipelines: LSH, PCA-sign, ITQ (64, 128, 256 bits) w/o and w/ Stage 2
     for hash_name in ["lsh", "pca-sign", "itq"]:
         for bits in [64, 128, 256]:
-            model_p = os.path.join(args.models_dir, f"{hash_name}_{bits}_train-{cross_ds}.npz")
-            codes_p = os.path.join(feat_dir, f"codes_{hash_name}_{bits}_train-cross.npy")
+            model_p = os.path.join(args.models_dir, f"{hash_name}_{bits}_train-{train_tag}.npz")
+            codes_p = os.path.join(feat_dir, f"codes_{hash_name}_{bits}_train-{train_tag}.npy")
             if not os.path.exists(model_p):
                 continue
 
@@ -284,7 +284,9 @@ def main():
                 else encode_npz(db_gem[: len(db_gem) - (10000 if args.use_r1m else 0)], model_p)
             )
             if args.use_r1m:
-                r1m_codes_p = os.path.join(args.features_dir, "r1m_10k", f"codes_{hash_name}_{bits}_train-cross.npy")
+                r1m_codes_p = os.path.join(
+                    args.features_dir, "r1m_10k", f"codes_{hash_name}_{bits}_train-{train_tag}.npy"
+                )
                 r1m_codes = (
                     np.load(r1m_codes_p) if os.path.exists(r1m_codes_p) else encode_npz(db_gem[-10000:], model_p)
                 )
