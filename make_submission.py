@@ -26,7 +26,9 @@ def git_ls_files(repo_root: Path, args: list[str]) -> list[str]:
     return [Path(p).as_posix() for p in raw.split("\0") if p]
 
 
-def collect_submission_files(repo_root: Path) -> list[tuple[Path, str]]:
+def collect_submission_files(
+    repo_root: Path, include_result_pngs: bool = False
+) -> list[tuple[Path, str]]:
     """Collect non-gitignored files and map `latex/report.pdf` to `report.pdf`."""
     candidates = git_ls_files(repo_root, ["--cached", "--others", "--exclude-standard"])
     ignored_tracked = set(
@@ -51,6 +53,9 @@ def collect_submission_files(repo_root: Path) -> list[tuple[Path, str]]:
             if rel == REPORT_REL_PATH:
                 entries.append((src, "report.pdf"))
                 report_included = True
+            continue
+
+        if not include_result_pngs and rel.startswith("results/") and rel.lower().endswith(".png"):
             continue
 
         entries.append((src, rel))
@@ -123,7 +128,10 @@ def print_summary(entries: list[tuple[Path, str]], output_path: Path, dry_run: b
         print(f"Dry run: archive not written ({output_path}).")
     else:
         zip_size = output_path.stat().st_size
-        print(f"Created: {output_path} ({zip_size / (1024 * 1024):.2f} MB)")
+        print(
+            f"Created: {output_path} "
+            f"({zip_size / 1_000_000:.2f} MB / {zip_size / (1024 * 1024):.2f} MiB, {zip_size:,} bytes)"
+        )
 
 
 def main() -> int:
@@ -137,6 +145,17 @@ def main() -> int:
         help=f"Output zip file path (default: {DEFAULT_OUTPUT})",
     )
     parser.add_argument(
+        "--include-result-pngs",
+        action="store_true",
+        help="Also include results/*.png plots (omitted by default to stay under IS BUT's 5 MB limit).",
+    )
+    parser.add_argument(
+        "--max-mb",
+        type=float,
+        default=5.0,
+        help="Maximum allowed archive size in decimal MB (default: 5.0).",
+    )
+    parser.add_argument(
         "--dry-run",
         action="store_true",
         help="List files that would be archived without writing the zip.",
@@ -148,7 +167,9 @@ def main() -> int:
         output_path = REPO_ROOT / output_path
 
     try:
-        entries = collect_submission_files(REPO_ROOT)
+        entries = collect_submission_files(
+            REPO_ROOT, include_result_pngs=args.include_result_pngs
+        )
     except (subprocess.CalledProcessError, FileNotFoundError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
@@ -158,12 +179,23 @@ def main() -> int:
     if not args.dry_run:
         output_path.parent.mkdir(parents=True, exist_ok=True)
         with zipfile.ZipFile(
-            output_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6
+            output_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9
         ) as zf:
             for src, arcname in entries:
                 zf.write(src, arcname=arcname)
 
     print_summary(entries, output_path, args.dry_run)
+
+    if not args.dry_run:
+        zip_size = output_path.stat().st_size
+        max_bytes = int(args.max_mb * 1_000_000)
+        if zip_size > max_bytes:
+            print(
+                f"ERROR: Archive size ({zip_size:,} bytes) exceeds limit of {args.max_mb:.2f} MB ({max_bytes:,} bytes).",
+                file=sys.stderr,
+            )
+            return 2
+
     return 0
 
 
