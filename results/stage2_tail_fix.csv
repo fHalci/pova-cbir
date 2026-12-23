@@ -1,0 +1,3 @@
+dataset,db_size,stage2_file,stage1_tail,mAP_M,mAP_H,mAP_M_exact_tail,mAP_H_exact_tail
+roxford5k,104993,ranks_stage2_stage1_itq128_r1m_100k_k100.npy,itq128_r1m_100k,46.35,24.79,49.58,26.33
+rparis6k,106322,ranks_stage2_stage1_itq128_r1m_100k_k100.npy,itq128_r1m_100k,47.92,22.61,61.32,33.15
