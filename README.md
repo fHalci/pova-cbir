@@ -71,5 +71,5 @@ Po spustení otvor `http://127.0.0.1:7860`.
 
 ## Výsledky (`results/`)
 - **Stupeň 1:** `hashing_train-cross.csv`, `hashing_train-sfm*.csv`, `learned_train.csv`, `learned_vs_itq*.csv`, `stage1.csv`, `ablation_k1*.csv`, `ablation_variance.csv`
-- **Stupeň 2:** `sift_sanity_check.png`, `ransac_sanity_check.{csv,png}`, `stage2_k2_sweep*.csv`, `stage2_k2_plot*.png`, `stage2_speed_ablation.{csv,png}`, `stage2_100k_sift_decision.csv`
+- **Stupeň 2:** `sift_sanity_check.png`, `ransac_sanity_check.{csv,png}`, `stage2_k2_sweep*.csv`, `stage2_k2_plot*.png`, `stage2_speed_ablation.{csv,png}`, `stage2_100k_sift_decision.csv`, `stage2_tail_fix.csv` (`stage2_k2_sweep_r1m_100k.csv` je spred opravy chvosta Stupňa 1; správne čísla pre +100k ITQ + RANSAC sú v `results/stage2_tail_fix.csv`)
 - **Baselines & súhrn:** `clip_baseline.csv`, `faiss_baseline.csv`, `benchmark_summary.csv`, `ram_vs_map.png`, `stage2_mp10_boost.png`, `distractor_robustness.png`

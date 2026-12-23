@@ -1,0 +1,90 @@
+% Stage 2
+
+\subsubsection{Stage 2: geometric verification and latency}
+\label{sec:stage2-results}
+
+\begin{table}[H]
+  \centering\small
+  \caption{Stage 2 geometric re-ranking over exact GeM shortlists without distractors ($\tau_{\text{inl}} = 8$, batched 3-point affine RANSAC with $\le 1000$ SIFT keypoints). Latency is the median Stage 2 time per query.}
+  \label{tab:stage2-k2}
+  \begin{tabular}{lrccccc}
+    \toprule
+             &       & \multicolumn{2}{c}{mAP} & \multicolumn{2}{c}{mP@10} & \\
+    \cmidrule(lr){3-4}\cmidrule(lr){5-6}
+    Dataset  & $K_2$ & Medium & Hard & Medium & Hard & ms / query \\
+    \midrule
+    \multirow{5}{*}{ROxford5k}
+             &   0   & 65.30 & 39.92 & 74.9 & 43.3 &   0.0 \\
+             &  25   & 65.84 & 40.22 & 76.4 & 43.7 & 102.3 \\
+             &  50   & 66.32 & 40.95 & 77.0 & 45.0 & 197.3 \\
+             & 100   & 66.93 & 41.83 & 78.7 & 47.3 & 371.3 \\
+             & 200   & \textbf{67.47} & \textbf{42.31} & \textbf{79.6} & \textbf{48.0} & 724.5 \\
+    \midrule
+    \multirow{5}{*}{RParis6k}
+             &   0   & 76.66 & 55.27 & 98.6 & 88.1 &   0.0 \\
+             &  25   & 76.73 & 55.37 & 99.0 & 88.4 & 125.8 \\
+             &  50   & 76.82 & 55.48 & 99.1 & 88.9 & 223.2 \\
+             & 100   & 77.16 & 56.00 & \textbf{99.6} & 91.1 & 409.8 \\
+             & 200   & \textbf{77.61} & \textbf{56.76} & \textbf{99.6} & \textbf{95.3} & 767.1 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{table}[H]
+  \centering\small
+  \caption{Stage 2 scaling with R1M distractors at $K_2 = 100$. For ITQ 128\,b at +100k ($\tau_{\text{inl}} = 12$, on-the-fly distractor SIFT), mAP is evaluated using the corrected Stage 1 tail (\texttt{results/stage2\_tail\_fix.csv}) rather than an optimistic exact GeM tail.}
+  \label{tab:stage2-scaling}
+  \begin{tabular}{llcccc}
+    \toprule
+    Dataset & Shortlist & Before (M / H) & After (M / H) & mP@10 (M / H) & ms / query \\
+    \midrule
+    ROxford 5k    & exact ($\tau=8$)     & 65.30 / 39.92 & 66.93 / 41.83 & 78.7 / 47.3 &  371 \\
+    ROxford +10k  & exact ($\tau=8$)     & 61.59 / 34.93 & 63.03 / 36.42 & 76.3 / 42.7 &  391 \\
+    ROxford +100k & exact ($\tau=8$)     & 54.48 / 28.31 & 55.87 / 29.22 & 71.4 / 35.3 & 9179 \\
+    ROxford +100k & ITQ 128\,b ($\tau=12$) & 45.96 / 24.39 & \textbf{46.35 / 24.79} & 63.4 / 30.6 & 8435 \\
+    \midrule
+    RParis 6k     & exact ($\tau=8$)     & 76.66 / 55.27 & 77.16 / 56.00 & 99.6 / 91.1 &  410 \\
+    RParis +10k   & exact ($\tau=8$)     & 72.50 / 48.38 & 72.94 / 49.03 & 99.4 / 89.3 &  434 \\
+    RParis +100k  & exact ($\tau=8$)     & 62.75 / 34.83 & 63.39 / 35.48 & 99.0 / 82.4 &  904 \\
+    RParis +100k  & ITQ 128\,b ($\tau=12$) & 47.46 / 22.12 & \textbf{47.92 / 22.61} & 98.1 / 79.1 & 1624 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{table}[H]
+  \centering\small
+  \caption{Stage 2 verifier and keypoint-count ablation on ROxford5k ($K_2 = 100$, $\tau_{\text{inl}} = 8$). Vectorized matching and batched 3-point RANSAC achieve a $7.5\times$ speedup with identical mAP, while 1-pair verification reaches $10.9\times$--$21.3\times$.}
+  \label{tab:stage2-speed}
+  \begin{tabular}{lccccccc}
+    \toprule
+    Variant & Max kp & mAP M / H & Load (ms) & Match (ms) & RANSAC (ms) & Total (ms) & Speedup \\
+    \midrule
+    \texttt{slow\_3pt\_1000} & 1000 & 66.93 / 41.90 & 106.3 & 1517.5 & 1299.5 & 2923.2 & $1.0\times$ \\
+    \texttt{fast\_3pt\_1000} & 1000 & 66.93 / 41.83 &  64.8 &  177.0 &  148.4 &  390.2 & $7.5\times$ \\
+    \texttt{fast\_3pt\_750}  &  750 & 66.74 / 41.57 &  50.0 &  119.1 &  120.7 &  289.9 & $10.1\times$ \\
+    \texttt{1pair\_1000}     & 1000 & 66.86 / 41.74 &  63.4 &  167.8 &   37.5 &  268.7 & $10.9\times$ \\
+    \texttt{1pair\_500}      &  500 & 65.51 / 40.03 &  38.7 &   69.2 &   29.1 &  137.0 & $21.3\times$ \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.98\textwidth]{stage2_speed_ablation.png}
+  \caption{Stage 2 latency breakdown on ROxford5k (left) and retrieval accuracy across speedup variants on ROxford5k and RParis6k (right) at $K_2 = 100$, $\tau_{\text{inl}} = 8$.}
+  \label{fig:stage2-speed}
+\end{figure}
+
+\paragraph{Top-rank precision and threshold choice.}
+Geometric verification consistently improves both mAP and top-10 precision (mP@10) across all shortlist sizes $K_2$ (Table~\ref{tab:stage2-k2}).
+On ROxford5k at $K_2 = 200$, mP@10 rises from $74.9$ to $79.6$ (Medium) and from $43.3$ to $48.0$ (Hard), while RParis6k Hard mP@10 gains $+7.2$ points ($88.1 \rightarrow 95.3$).
+Across thresholds $\tau_{\text{inl}} \in \{8, 12, 15, 20\}$, $\tau_{\text{inl}} = 8$ achieves the highest mAP because hard viewpoints often yield $8$--$11$ inliers; on the ROxford5k sanity check against \texttt{cv2.estimateAffine2D}, negative pairs had a median of $3$ inliers and $0.0\,\%$ false-positive rate at $\ge 12$ inliers, matching OpenCV accuracy ($14.22$ vs.\ $14.15$ mean easy inliers).
+
+\paragraph{Vectorization and 1-pair verification.}
+Replacing the naive matching and hypothesis loop with in-place \texttt{argmax} matching and batched 3-point RANSAC cuts ROxford5k Stage 2 latency from $2923\,\text{ms}$ to $390\,\text{ms}$ ($7.5\times$ faster) with virtually identical mAP (Table~\ref{tab:stage2-speed}, Figure~\ref{fig:stage2-speed}).
+Deterministic 1-pair similarity verification with 2-pass affine refit reduces RANSAC time to $37.5\,\text{ms}$ ($269\,\text{ms}$ total, $10.9\times$ speedup) at $66.86$ / $41.74$ mAP, and capping keypoints at $500$ reaches $137\,\text{ms}$ ($21.3\times$) at a $\approx 1.4$ mAP trade-off.
+
+\paragraph{Storage vs.\ latency at +100k distractors.}
+Precomputing up to $1000$ SIFT keypoints for $100\text{k}$ distractors would require $13.4\,\text{GB}$ of disk space ($\approx 1.7\,\text{h}$ offline extraction) for $\approx 3.3\,\text{ms}$/query loading.
+To keep disk footprint small, our +100k Stage 2 pipeline extracts distractor SIFT on the fly, which makes latency proportional to the distractor fraction inside top-$K_2$: on ROxford +100k ($50$--$53\,\%$ distractors in top-$100$) Stage 2 takes $8.4$--$9.2\,\text{s}$/query, whereas on RParis +100k ($14$--$20\,\%$ distractors) it takes $0.9$--$1.6\,\text{s}$/query (Table~\ref{tab:stage2-scaling}).
+Because Stage 2 only re-orders candidates that survive Stage 1, the mAP gain on ITQ 128\,b at +100k is modest ($+0.39$ / $+0.46$ Medium mAP).

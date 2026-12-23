@@ -56,8 +56,7 @@ Unlike category-level semantic retrieval (e.g., ``any building''), we focus on \
 
 The key requirements are \textbf{response speed} (low query latency in milliseconds) and \textbf{memory scalability} as the database grows up to $100\,000$ images while maintaining retrieval quality close to uncompressed descriptors.
 The system stores exclusively compact binary hash codes in main memory (RAM, $8$--$32\,\text{B}$ per image), whereas full global descriptors and local features remain on disk and are loaded only for a narrow shortlist of candidates.
-We evaluate quality and speed on standard benchmarks \textit{Revisited Oxford5k} and \textit{Paris6k}~\cite{radenovic2018revisiting,philbin2007object}, their extensions with $10\text{k}$ and $100\text{k}$ distractors, and the \textit{INRIA Holidays} dataset~\cite{jegou2008hamming}.
-% TODO: remove INRIA Holidays here and in Section 4 if it is not evaluated in the report
+We evaluate quality and speed on standard benchmarks \textit{Revisited Oxford5k} and \textit{Paris6k}~\cite{radenovic2018revisiting,philbin2007object}, and their extensions with $10\text{k}$ and $100\text{k}$ distractors.
 
 % ==================== 2. OVERVIEW OF EXISTING SOLUTIONS ====================
 \section{Overview of Existing Solutions and Sources}
@@ -89,14 +88,13 @@ Every database image is represented in RAM solely by a compact $b$-bit binary co
     \node[box, right=of gem] (hash) {\textbf{Binary Hashing}\\(LSH / ITQ /\\learned layer)};
     \node[box, right=of hash] (ham) {\textbf{Hamming Top-$K_1$}\\+ GeM re-scoring\\(RAM $\rightarrow$ disk)};
     \node[box, right=of ham] (sift) {\textbf{RootSIFT + RANSAC}\\affine verification\\(top-$K_2$ only)};
-    \node[box, right=of sift, text width=1.80cm] (rerank) {\textbf{Re-ranking}\\+ optional\\$\alpha$-QE};
+    \node[box, right=of sift, text width=1.80cm] (rerank) {\textbf{Verified}\\Re-ranking};
 
     \draw[arr] (q) -- (gem);
     \draw[arr] (gem) -- (hash);
     \draw[arr] (hash) -- (ham);
     \draw[arr] (ham) -- (sift);
     \draw[arr] (sift) -- (rerank);
-    \draw[arr, dashed] (rerank.south) -- ++(0,-0.45) -| node[pos=0.25, below, font=\scriptsize] {$\alpha$-QE: weighted average of verified results $\rightarrow$ new Stage~1 query} (ham.south);
   \end{tikzpicture}
   \caption{Two-stage retrieval architecture: Stage~1 performs fast Hamming filtering in RAM followed by exact GeM re-scoring on disk; Stage~2 applies affine RANSAC verification over local RootSIFT features for the top-$K_2$ candidates.}
   \label{fig:pipeline}
@@ -148,7 +146,7 @@ The final system uses ITQ with $256$ bits, which at $100\text{k}$ distractors gi
   \label{fig:memory}
 \end{figure}
 
-\subsection{Stage 2: Local Feature Matching, Geometric Verification, and Query Expansion}
+\subsection{Stage 2: Local Feature Matching and Geometric Verification}
 Global descriptors can confuse visually similar architectures or miss small, heavily occluded objects.
 Stage~2 geometrically verifies the top-$K_2$ candidates (e.g., $K_2 \in \{25, 50, 100, 200\}$) using local features (\texttt{extract\_sift.py}, \texttt{geom\_verify.py}, \texttt{stage2.py}).
 
@@ -170,18 +168,18 @@ We implement two fast verifiers in \texttt{geom\_verify.py}:
   \label{fig:ransac_visual}
 \end{figure}
 
-\textbf{Re-ranking and $\alpha$-QE:} Candidates reaching at least $\tau_{\text{inl}}$ unique inliers are promoted to the top of the ranking sorted by descending inlier count (tie-broken by Stage~1 GeM score), while remaining candidates preserve their Stage~1 order.
-% TODO: keep alpha-QE (also in Figure 1) only if it is implemented and evaluated, otherwise mark it as future work
-Optionally, one round of $\alpha$-weighted query expansion~\cite{radenovic2018fine,chum2007total} averages the verified top descriptors with similarity weights into an expanded query and re-queries Stage~1 without repeating Stage~2.
+\textbf{Re-ranking:} Candidates reaching at least $\tau_{\text{inl}}$ unique inliers are promoted to the top of the ranking sorted by descending inlier count (tie-broken by Stage~1 GeM score), while remaining candidates preserve their Stage~1 order.
 
 % ==================== 4. EXPERIMENTS AND EVALUATION ====================
 \section{Experiments and Evaluation of Results}
-We evaluate the experiments on the \textit{Revisited Oxford5k} (ROxford) and \textit{Revisited Paris6k} (RParis) benchmarks under the \textit{Medium} and \textit{Hard} protocols ($70$ queries cropped to the provided bounding boxes)~\cite{radenovic2018revisiting}, on scalability subsets with $10\text{k}$ and $100\text{k}$ distractors from \textit{R1M}, and on the \textit{INRIA Holidays} dataset ($1\,491$ images, $500$ queries)~\cite{jegou2008hamming}. % TODO: mP@10 and Holidays only if reported below
+We evaluate the experiments on the \textit{Revisited Oxford5k} (ROxford) and \textit{Revisited Paris6k} (RParis) benchmarks under the \textit{Medium} and \textit{Hard} protocols ($70$ queries cropped to the provided bounding boxes)~\cite{radenovic2018revisiting}, and on scalability subsets with $10\text{k}$ and $100\text{k}$ distractors from \textit{R1M}.
 As primary metrics we track \textbf{mAP}, \textbf{mP@10}, \textbf{recall@$K_1$}, Stage~1 and Stage~2 latency (ms/query), and memory footprint in RAM and on disk. We compare our results against exact GeM retrieval and baselines from the \textit{FAISS} library (\textit{Flat} and \textit{IVF-PQ} at equal bytes per image).
 
 \subsection{Quantitative Evaluation}
 
 \input{stage1_results}
+
+\input{stage2_results}
 
 % Prepared block for inserting generated plots from ../results/:
 % \begin{figure}[H]
@@ -217,7 +215,9 @@ Work within the team was divided in parallel based on predefined file interfaces
 Filip Halčišák used the AI assistant Claude (Anthropic) throughout his part of the project: to explain the theory (a study guide on GeM, PCA, ITQ and evaluation), to plan the work, to write and debug the Python scripts of Stage~1 (GeM extraction, LSH/PCA-sign/ITQ, the Hamming index, the learned hashing layer and the ablation scripts), to analyse the experimental results and to draft the text of the Stage~1 parts of this report.
 All scripts were run on our own data and hardware and the reported numbers come from these runs; every result was checked against references (reproduced published mAP, bit-by-bit check of the Hamming distances, consistency of the $10\text{k}$ and $100\text{k}$ distractor subsets).
 The AI-assisted analysis also found two problems in our evaluation that we corrected: the tie-breaking in the Hamming ranking and the completion of the ranking after the top-$K_2$.
-% TODO Matej: ...
+
+Matej Koscelník used Gemini and NotebookLM for literature research, looking up relevant papers and reference implementations, setting up the \LaTeX{} and Google Colab environments, and generating interactive HTML guides to study and explain the underlying problem domain, pipeline architecture, and experimental outputs.
+All Stage~2 experiments, ablations, and verification checks (against \texttt{cv2.estimateAffine2D} and synthetic affine transforms) were executed on our datasets in the Google Colab environment and reviewed manually.
 % TODO Christian: ...
 
 % ==================== REFERENCES ====================
