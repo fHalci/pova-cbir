@@ -57,6 +57,7 @@ Unlike category-level semantic retrieval (e.g., ``any building''), we focus on \
 The key requirements are \textbf{response speed} (low query latency in milliseconds) and \textbf{memory scalability} as the database grows up to $100\,000$ images while maintaining retrieval quality close to uncompressed descriptors.
 The system stores exclusively compact binary hash codes in main memory (RAM, $8$--$32\,\text{B}$ per image), whereas full global descriptors and local features remain on disk and are loaded only for a narrow shortlist of candidates.
 We evaluate quality and speed on standard benchmarks \textit{Revisited Oxford5k} and \textit{Paris6k}~\cite{radenovic2018revisiting,philbin2007object}, their extensions with $10\text{k}$ and $100\text{k}$ distractors, and the \textit{INRIA Holidays} dataset~\cite{jegou2008hamming}.
+% TODO: remove INRIA Holidays here and in Section 4 if it is not evaluated in the report
 
 % ==================== 2. OVERVIEW OF EXISTING SOLUTIONS ====================
 \section{Overview of Existing Solutions and Sources}
@@ -104,8 +105,10 @@ Every database image is represented in RAM solely by a compact $b$-bit binary co
 \subsection{Global Descriptors (ResNet101-GeM)}
 To obtain a compact, viewpoint-robust global image representation, we use a pretrained \textit{ResNet101} backbone with Generalized Mean (\textit{GeM}) pooling~\cite{radenovic2018fine}.
 GeM pooling aggregates spatial activations across each convolutional feature channel using a learnable exponent, smoothly interpolating between average pooling and max pooling to emphasize salient, instance-specific regions.
-In our pipeline (\texttt{extract\_gem.py}), descriptors are extracted at three image scales ($1$, $1/\sqrt{2}$, and $1/2$, with the longest side capped at $1024\,\text{px}$), averaged across scales, projected via supervised discriminative whitening learned on \textit{retrieval-SfM-120k}~\cite{radenovic2018fine}, and $\ell_2$-normalized.
-This yields $2048$-D \texttt{float32} vectors ($8\,192\,\text{B}$/image) stored on disk and read on demand via memory mapping (\texttt{DiskVectors}).
+Descriptors are extracted at three image scales ($1$, $1/\sqrt{2}$, and $1/2$, with the longest side capped at $1024\,\text{px}$), combined across scales by a generalized mean (as in~\cite{radenovic2018fine}), projected via supervised discriminative whitening learned on \textit{retrieval-SfM-120k}~\cite{radenovic2018fine}, and $\ell_2$-normalized; queries are cropped to their bounding boxes. This yields $2048$-D \texttt{float32} vectors ($8\,192\,\text{B}$/image) stored on disk and read on demand via memory mapping (\texttt{DiskVectors}).
+ROxford and RParis are processed with \texttt{extract\_save.py} (the evaluation protocol of the cirtorch library), the training subset and the distractors with \texttt{extract\_gem.py} (chunked GPU extraction that resumes after a crash, about $700$ images per minute on an RTX~3070 laptop GPU).
+We reproduce the published mAP: ROxford $65.30$ / $39.93$ (Medium / Hard; reference $65.4$ / $40.1$) and RParis $76.66$ / $55.27$ (reference $76.7$ / $55.2$).
+Distractors are fixed random subsets of $10\text{k}$ and $100\text{k}$ images drawn from the first $20$ archives of \textit{R1M} ($10\text{k} \subset 100\text{k}$); their IDs follow the test images. Because the subsets are our own, the numbers are not directly comparable with published ``+R1M'' results.
 
 \subsection{Stage 1: Binary Hashing and Hamming-Space Search}
 Exhaustive similarity search over uncompressed $2048$-D \texttt{float32} vectors requires $8\,\text{kB}$ per image in RAM and scales linearly with both database size and descriptor dimension.
@@ -116,12 +119,16 @@ All learned parameters are fitted strictly on a $15\,000$-image subset of \texti
   \item \textbf{LSH (baseline):} Uses random Gaussian hyperplanes passing through the training mean as an untrained projection baseline.
   \item \textbf{PCA-sign (ablation):} Projects descriptors onto the top-$b$ principal components of the centered training data without orthogonal rotation.
   \item \textbf{ITQ~\cite{gong2013iterative}:} Starts from the PCA projection and applies $50$ iterations of alternating orthogonal rotation (via Procrustes SVD optimization) to minimize binary quantization error.
-  \item \textbf{Learned Hashing Layer (\texttt{train\_hash.py}):} Inspired by~\cite{lin2015deep}, we replace the classification head with a single linear projection followed by a $\tanh$ activation, initialized from ITQ and fine-tuned on positive and negative landmark pairs from \textit{retrieval-SfM-120k}.
-  Training uses a combined contrastive margin loss (margin $0.4$) and binary quantization penalty (weight $0.1$), with early stopping on $10\%$ held-out landmarks; afterwards, the learned weights and bias are converted back to the same linear projection format for bit-packed inference.
+  \item \textbf{Learned Hashing Layer (\texttt{train\_hash.py}):} We keep the latent binary layer of~\cite{lin2015deep} (a single linear projection followed by a $\tanh$ activation on top of the frozen GeM vectors) but replace its classification loss by a contrastive loss; the layer is initialized from ITQ and fine-tuned on matching and non-matching landmark pairs from \textit{retrieval-SfM-120k} (one hard and one random negative per positive pair).
+  Training uses a combined contrastive margin loss on the normalized code distance (margin $0.4$) and binary quantization penalty (weight $0.1$), with early stopping on $10\%$ held-out landmarks; afterwards, the learned weights and bias are converted back to the same linear projection format for bit-packed inference.
 \end{itemize}
 
 During online retrieval (\texttt{stage1.py}), \texttt{HammingIndex} keeps the packed codes in a contiguous columnar \texttt{uint64} layout in RAM and computes Hamming distances using vectorized bitwise XOR and hardware population counts ($8$ bytes at once).
 The top-$K_1$ candidates (default $K_1 = 1000$) are selected in linear time via partial sorting (\texttt{argpartition}), their full GeM vectors are read in sorted disk order from \texttt{DiskVectors}, and candidates are re-scored by exact cosine similarity to pass the top-$K_2 \ll K_1$ shortlist to Stage~2 (Figure~\ref{fig:memory}).
+Summing the $64$-bit words column by column is $3$--$4\times$ faster in NumPy than a row-wise reduction ($0.9\,\text{ms}$ instead of $3.0\,\text{ms}$ for $256$ bits and $105\text{k}$ codes).
+Ties in Hamming distance are broken randomly, because a stable sort would favour the low IDs of the test images over the distractors.
+For evaluation, the ranking after the top-$K_2$ continues with the remaining re-scored $K_1$ candidates and then the rest of the database in Hamming order, i.e., only with information that Stage~1 actually has (Section~\ref{sec:stage1-results}).
+The final system uses ITQ with $256$ bits, which at $100\text{k}$ distractors gives $4$--$8$ points more mAP than $128$ bits for almost the same time.
 
 \begin{figure}[H]
   \centering
@@ -164,13 +171,17 @@ We implement two fast verifiers in \texttt{geom\_verify.py}:
 \end{figure}
 
 \textbf{Re-ranking and $\alpha$-QE:} Candidates reaching at least $\tau_{\text{inl}}$ unique inliers are promoted to the top of the ranking sorted by descending inlier count (tie-broken by Stage~1 GeM score), while remaining candidates preserve their Stage~1 order.
+% TODO: keep alpha-QE (also in Figure 1) only if it is implemented and evaluated, otherwise mark it as future work
 Optionally, one round of $\alpha$-weighted query expansion~\cite{radenovic2018fine,chum2007total} averages the verified top descriptors with similarity weights into an expanded query and re-queries Stage~1 without repeating Stage~2.
 
 % ==================== 4. EXPERIMENTS AND EVALUATION ====================
 \section{Experiments and Evaluation of Results}
-We evaluate the experiments on the \textit{Revisited Oxford5k} (ROxford) and \textit{Revisited Paris6k} (RParis) benchmarks under the \textit{Medium} and \textit{Hard} protocols ($70$ queries cropped to the provided bounding boxes)~\cite{radenovic2018revisiting}, on scalability subsets with $10\text{k}$ and $100\text{k}$ distractors from \textit{R1M}, and on the \textit{INRIA Holidays} dataset ($1\,491$ images, $500$ queries)~\cite{jegou2008hamming}. As primary metrics we track \textbf{mAP}, \textbf{mP@10}, \textbf{recall@$K_1$}, Stage~1 and Stage~2 latency (ms/query), and memory footprint in RAM and on disk. We compare our results against exact GeM retrieval and baselines from the \textit{FAISS} library (\textit{Flat} and \textit{IVF-PQ} at equal bytes per image).
+We evaluate the experiments on the \textit{Revisited Oxford5k} (ROxford) and \textit{Revisited Paris6k} (RParis) benchmarks under the \textit{Medium} and \textit{Hard} protocols ($70$ queries cropped to the provided bounding boxes)~\cite{radenovic2018revisiting}, on scalability subsets with $10\text{k}$ and $100\text{k}$ distractors from \textit{R1M}, and on the \textit{INRIA Holidays} dataset ($1\,491$ images, $500$ queries)~\cite{jegou2008hamming}. % TODO: mP@10 and Holidays only if reported below
+As primary metrics we track \textbf{mAP}, \textbf{mP@10}, \textbf{recall@$K_1$}, Stage~1 and Stage~2 latency (ms/query), and memory footprint in RAM and on disk. We compare our results against exact GeM retrieval and baselines from the \textit{FAISS} library (\textit{Flat} and \textit{IVF-PQ} at equal bytes per image).
 
 \subsection{Quantitative Evaluation}
+
+\input{stage1_results}
 
 % Prepared block for inserting generated plots from ../results/:
 % \begin{figure}[H]
@@ -203,6 +214,11 @@ Work within the team was divided in parallel based on predefined file interfaces
 
 % ==================== 6. USE OF AI TOOLS ====================
 \section{Use of AI Tools in Implementation and Experiments}
+Filip Halčišák used the AI assistant Claude (Anthropic) throughout his part of the project: to explain the theory (a study guide on GeM, PCA, ITQ and evaluation), to plan the work, to write and debug the Python scripts of Stage~1 (GeM extraction, LSH/PCA-sign/ITQ, the Hamming index, the learned hashing layer and the ablation scripts), to analyse the experimental results and to draft the text of the Stage~1 parts of this report.
+All scripts were run on our own data and hardware and the reported numbers come from these runs; every result was checked against references (reproduced published mAP, bit-by-bit check of the Hamming distances, consistency of the $10\text{k}$ and $100\text{k}$ distractor subsets).
+The AI-assisted analysis also found two problems in our evaluation that we corrected: the tie-breaking in the Hamming ranking and the completion of the ranking after the top-$K_2$.
+% TODO Matej: ...
+% TODO Christian: ...
 
 % ==================== REFERENCES ====================
 \bibliographystyle{unsrt}

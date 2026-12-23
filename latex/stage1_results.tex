@@ -1,0 +1,116 @@
+% Stage 1
+
+\ifnum\catcode`\-=13 \shorthandoff{-}\def\stageOneDashOff{}\fi
+
+\subsubsection{Stage 1: hashing and scaling}
+\label{sec:stage1-results}
+
+\begin{table}[H]
+  \centering\small
+  \caption{Hashing methods without distractors, $K_1 = 1000$. Mean $\pm$ standard
+  deviation over 5 random 90\,\% subsets of the training set. Uncompressed GeM:
+  65.30 (ROxford), 76.66 (RParis), recall@1000 88.3 and 87.8.}
+  \label{tab:hashing}
+  \begin{tabular}{llcccccc}
+    \toprule
+          &          & \multicolumn{3}{c}{mAP Medium after re-scoring} & \multicolumn{3}{c}{recall@1000} \\
+    \cmidrule(lr){3-5}\cmidrule(lr){6-8}
+          & method   & 64\,b & 128\,b & 256\,b & 64\,b & 128\,b & 256\,b \\
+    \midrule
+    \multirow{3}{*}{ROxford}
+          & LSH      & 46.8\,$\pm$\,1.5 & 53.6\,$\pm$\,1.7 & 58.7\,$\pm$\,1.2 & 53.7 & 61.5 & 69.2 \\
+          & PCA-sign & 60.0\,$\pm$\,0.5 & 61.9\,$\pm$\,0.6 & 63.5\,$\pm$\,0.5 & 72.7 & 77.3 & 80.3 \\
+          & ITQ      & \textbf{61.8}\,$\pm$\,0.5 & \textbf{63.2}\,$\pm$\,0.3 & \textbf{64.2}\,$\pm$\,0.2 & \textbf{77.0} & \textbf{80.3} & \textbf{82.4} \\
+    \midrule
+    \multirow{3}{*}{RParis}
+          & LSH      & 52.0\,$\pm$\,2.3 & 59.2\,$\pm$\,1.1 & 64.2\,$\pm$\,0.8 & 52.3 & 60.4 & 66.4 \\
+          & PCA-sign & 66.0\,$\pm$\,0.3 & 69.1\,$\pm$\,0.4 & 72.5\,$\pm$\,0.2 & 70.2 & 73.7 & 78.6 \\
+          & ITQ      & \textbf{66.8}\,$\pm$\,1.2 & \textbf{70.5}\,$\pm$\,0.5 & \textbf{73.6}\,$\pm$\,0.4 & \textbf{71.1} & \textbf{75.9} & \textbf{80.6} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{table}[H]
+  \centering\small
+  \caption{Stage 1 as it runs online (codes in RAM, GeM of the candidates read from disk),
+  $K_1 = 1000$, $K_2 = 100$, mAP Medium. Hard at +100k: ROxford 26.7 (exact 28.3), RParis
+  28.1 (exact 34.8). The float GeM database takes 41--871\,MB.}
+  \label{tab:scaling}
+  \begin{tabular}{lrcccccc}
+    \toprule
+            & $N$     & exact GeM & ITQ 256\,b & R@$K_1$ & R@$K_2$ & RAM (codes) & ms / query \\
+    \midrule
+    ROxford & 5k      & 65.3 & 63.7 & 81.2 & 62.4 & 0.16\,MB & 14.4 \\
+            & +10k    & 61.8 & 59.4 & 73.1 & 58.8 & 0.48\,MB & 11.8 \\
+            & +100k   & 54.5 & 50.5 & 59.1 & 50.2 & 3.4\,MB  & 14.4 \\
+    \midrule
+    RParis  & 6k      & 76.7 & 73.5 & 80.5 & 43.1 & 0.20\,MB & 13.7 \\
+            & +10k    & 72.5 & 67.5 & 73.4 & 41.9 & 0.52\,MB & 10.4 \\
+            & +100k   & 62.8 & 55.0 & 60.0 & 38.4 & 3.4\,MB  & 14.1 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{table}[H]
+  \centering\small
+  \caption{ROxford +100k: mAP Medium after re-scoring and time of stage 1 versus the size
+  of the Hamming shortlist $K_1$. Exact search scans all 105k float vectors in RAM.}
+  \label{tab:k1}
+  \begin{tabular}{lcccccccc}
+    \toprule
+    $K_1$                 & 100  & 200  & 500  & 1000 & 2000 & 5000 & 10000 & exact \\
+    \midrule
+    ITQ 128\,b: mAP       & 36.4 & 39.5 & 42.7 & 45.9 & 49.3 & 52.0 & 53.1  & \multirow{2}{*}{54.5} \\
+    ITQ 256\,b: mAP       & 42.6 & 45.1 & 48.5 & 50.4 & 51.6 & 53.2 & 53.9  & \\
+    ITQ 256\,b: ms/query  & 1.7  & 3.1  & 7.6  & 17.7 & 27.7 & 76.2 & 137.3 & 30.1 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\paragraph{Learning the codes matters, the rotation helps a little.}
+Even with 256 bits LSH stays below ITQ with 64 bits (Table~\ref{tab:hashing}).
+ITQ is better than PCA-sign in all six settings, mainly in recall@1000 (+1 to +4 points),
+but the difference after re-scoring is small (0.6--1.8 points) and for RParis at 64 bits
+within the run-to-run spread. The mAP of the pure Hamming ranking (not shown) is much
+noisier (Hard varies by up to $\pm 4$ points between training subsets), therefore we
+report recall@$K_1$ and mAP after re-scoring as the main metrics. Training PCA-sign or ITQ on the
+other test set instead of retrieval-SfM-120k costs 5--12 points of Hamming mAP on ROxford.
+
+\paragraph{The learned layer does not beat ITQ.}
+On the held-out landmarks the best epoch was the ITQ initialisation itself
+(64/128/256 bits: 56.21 / 63.57 / 67.20 $\rightarrow$ 56.21 / 63.57 / 67.21), also in a
+sweep of learning rate, margin and quantisation weight; training slowly decreased the
+validation mAP. Matching pairs are already almost identical in the ITQ codes (1--3\,\% of
+the bits differ). A likely reason is that the GeM network and its whitening were trained
+on the same retrieval-SfM-120k pairs with a contrastive loss~\cite{radenovic2018fine}, so a linear layer on top
+has little new to learn from them; the small amount of training data (2\,266 positive
+pairs in our subset) is another possible reason.
+
+\paragraph{Bits are cheap, reading candidates is expensive.}
+The Hamming search over 105k codes takes under 1\,ms; almost all of the stage-1 time is
+spent reading the $K_1$ float vectors from disk (about 14\,ms per 1000 candidates, even
+from the OS page cache). Consequently, 256 bits are the better choice than 128: at the
+same $K_1$ they give 4--8 points more at +100k (ROxford 50.4 vs.\ 45.9, RParis 54.9 vs.\
+47.3) for almost the same time, and 256 bits with $K_1 = 200$ nearly match 128 bits with
+$K_1 = 1000$ (45.1 vs.\ 45.9) in less than a fifth of the time (Table~\ref{tab:k1}).
+
+\paragraph{Where the codes pay off.}
+For 5k images exhaustive float search in RAM takes 1--5\,ms, as fast as a shortlist of a
+few hundred candidates, and at 105k it is still only 30\,ms. At this size the main benefit
+is memory: 3.4\,MB of codes instead of 860\,MB of floats (256$\times$ less), with 50.4 instead
+of 54.5 mAP at $K_1 = 1000$ in 18\,ms, or 45.1 mAP in 3\,ms at $K_1 = 200$ (10$\times$ faster
+than exact search). Both the exhaustive search and the Hamming search grow linearly with
+$N$; extrapolating linearly, at 1M images exact search would need about 0.3\,s and
+8\,GB of RAM per query, while the Hamming search would take about 9\,ms with 32\,MB of codes (plus the
+constant $\approx$15\,ms for reading $K_1 = 1000$ candidates).
+These are estimates, not measurements.
+
+\paragraph{Limitations.}
+The growing gap to exact GeM with more distractors comes from recall: at +100k only
+59--60\,\% of the relevant images survive the Hamming shortlist of 1000 and 38--50\,\%
+reach stage 2. Geometric verification, which only re-orders the top-$K_2$, therefore adds
+little at +100k (ITQ 128\,b: ROxford 45.96 $\rightarrow$ 46.35 mAP, RParis
+47.46 $\rightarrow$ 47.92). Times were measured on one laptop CPU with NumPy, single query at a time;
+the absolute values vary by about 10--20\,\% between runs.
+
+\ifdefined\stageOneDashOff\shorthandon{-}\fi
