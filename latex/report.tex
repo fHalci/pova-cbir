@@ -158,8 +158,8 @@ We implement two fast verifiers in \texttt{geom\_verify.py}:
 
 \begin{figure}[H]
   \centering
-  \includegraphics[width=0.92\textwidth]{ransac_sanity_check.png}
-  \caption{Stage~2 geometric verification sanity check on ROxford5k: raw RootSIFT ratio-test matches (top) versus affine RANSAC inliers (bottom) for a positive pair (left) and a negative pair (right). Spurious raw matches on negative pairs are suppressed, and enforcing a minimum inlier threshold $\tau_{\text{inl}}$ separates true geometric matches from coincidental alignments.}
+  \includegraphics[width=0.95\textwidth]{ransac_verification.png}
+  \caption{Stage~2 geometric verification on ROxford5k: raw RootSIFT ratio-test matches (top) versus affine RANSAC inliers (bottom) for a positive pair (left) and a visually similar hard negative from Stage~1 (right). On the positive pair, affine RANSAC retains $79$ geometrically consistent inliers out of $161$ raw matches, whereas on the hard negative, $45$ spurious raw matches collapse to $3$ inliers, allowing a minimum inlier threshold $\tau_{\text{inl}}$ to cleanly separate true matches from coincidental alignments.}
   \label{fig:ransac_visual}
 \end{figure}
 
