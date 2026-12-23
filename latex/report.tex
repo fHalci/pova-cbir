@@ -172,8 +172,29 @@ We implement two fast verifiers in \texttt{geom\_verify.py}:
 
 % ==================== 4. EXPERIMENTS AND EVALUATION ====================
 \section{Experiments and Evaluation of Results}
-We evaluate the experiments on the \textit{Revisited Oxford5k} (ROxford) and \textit{Revisited Paris6k} (RParis) benchmarks under the \textit{Medium} and \textit{Hard} protocols ($70$ queries cropped to the provided bounding boxes)~\cite{radenovic2018revisiting}, and on scalability subsets with $10\text{k}$ and $100\text{k}$ distractors from \textit{R1M}.
-As primary metrics we track \textbf{mAP}, \textbf{mP@10}, \textbf{recall@$K_1$}, Stage~1 and Stage~2 latency (ms/query), and memory footprint in RAM and on disk. We compare our results against exact GeM retrieval and baselines from the \textit{FAISS} library (\textit{Flat} and \textit{IVF-PQ} at equal bytes per image).
+
+\subsection{Datasets and Data Preparation}
+Table~\ref{tab:datasets} summarizes the evaluation, distractor, and training datasets used throughout our experiments.
+
+\begin{table}[H]
+  \centering\small
+  \caption{Summary of datasets, sizes, and preprocessing used in the project.}
+  \label{tab:datasets}
+  \begin{tabularx}{\textwidth}{@{}lrcX@{}}
+    \toprule
+    \textbf{Dataset} & \textbf{Images} & \textbf{Queries} & \textbf{Role and Preprocessing} \\
+    \midrule
+    \textit{Revisited Oxford5k}~\cite{radenovic2018revisiting,philbin2007object} & $4\,993$ & $70$ & Test benchmark (\textit{Medium} / \textit{Hard} protocols); queries cropped to annotated bounding boxes. \\
+    \textit{Revisited Paris6k}~\cite{radenovic2018revisiting} & $6\,322$ & $70$ & Test benchmark (\textit{Medium} / \textit{Hard} protocols); queries cropped to annotated bounding boxes. \\
+    \textit{R1M} distractors~\cite{radenovic2018revisiting} & $10\text{k}$ / $100\text{k}$ & --- & Fixed random subsets from the first $20$ archives ($10\text{k} \subset 100\text{k}$); IDs follow test images. \\
+    \textit{retrieval-SfM-120k}~\cite{radenovic2018fine} & $15\,000$ & --- & Disjoint training subset for hashing ($2\,266$ positive landmark pairs; $10\,\%$ held-out val). \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+Test queries are cropped to their provided bounding boxes for both GeM and SIFT extraction, and all hashing parameters are fitted strictly on \textit{retrieval-SfM-120k} without touching evaluation images (because our $10\text{k}$/$100\text{k}$ distractor sets are custom subsets, results are not directly comparable to published ``+R1M'' numbers).
+All database images share unified $0$-based IDs (\texttt{images.txt}), with \texttt{float32} GeM descriptors ($8\,192\,\text{B}$/img) and \texttt{uint8}/\texttt{float32}/\texttt{int64} SIFT arrays ($\approx 132\,\text{kB}$/img) stored memory-mapped on disk while only bit-packed binary codes ($8$--$32\,\text{B}$/img) reside in RAM.
+As primary evaluation metrics we track \textbf{mAP}, \textbf{mP@10}, \textbf{recall@$K_1$}, Stage~1 and Stage~2 latency (ms/query), and memory footprint in RAM and on disk, comparing against exact GeM and \textit{FAISS} baselines (\textit{Flat} and \textit{IVF-PQ} at equal bytes per image).
 
 \subsection{Quantitative Evaluation}
 
