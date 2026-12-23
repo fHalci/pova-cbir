@@ -66,6 +66,8 @@ def benchmark_sample_extraction(img_root, list_path, sample_n=200, nfeatures=100
 def main():
     ap = argparse.ArgumentParser(description='T5 #26: Precomputed vs On-the-Fly SIFT decision on 100k.')
     ap.add_argument('--datasets', default='roxford5k,rparis6k')
+    ap.add_argument('--shortlist', default='exact,stage1_itq128',
+                    help='comma-separated shortlist modes (e.g. exact,stage1_itq128,stage1_itq256)')
     ap.add_argument('--distractors', default='r1m_100k')
     ap.add_argument('--img-root', default='~/r1m')
     ap.add_argument('--list', default=None)
@@ -109,9 +111,10 @@ def main():
             t_disk.append((time.perf_counter() - t0) * 1000.0)
         med_disk_ms = float(np.median(t_disk))
 
-        for mode in ('exact', 'stage1_itq128'):
+        modes = [m.strip() for m in re.split(r'[,\s]+', args.shortlist) if m.strip()]
+        for mode in modes:
             sl_path = os.path.join(DATA, 'features', ds, f'ranks_{mode}_{args.distractors}.npy')
-            if mode == 'stage1_itq128' and not os.path.isfile(sl_path):
+            if mode.startswith('stage1_') and not os.path.isfile(sl_path):
                 print(f'   [skip] {ds} {mode}: {sl_path} not found')
                 continue
             _, shortlist = build_base_ranking(ds, mode, distractors=args.distractors)

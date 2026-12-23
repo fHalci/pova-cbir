@@ -70,32 +70,61 @@ def build_base_ranking(ds, mode, distractors=None):
         shortlist = full[:200, :].T.copy()
         return full, shortlist
 
-    if mode == 'stage1_itq128':
+    if mode.startswith('stage1_'):
+        tag = mode[len('stage1_'):]
         suffix = f'_{distractors}' if distractors else ''
-        sl_path = os.path.join(feat_dir, f'ranks_stage1_itq128{suffix}.npy')
-        shortlist = np.load(sl_path).astype(np.int64)  # (Q, K2_saved)
-        q_cnt, k_saved = shortlist.shape
+        full_tag = f'{tag}{suffix}'
+        sl_path = os.path.join(feat_dir, f'ranks_stage1_{full_tag}.npy')
+        full_path = os.path.join(feat_dir, f'ranks_stage1_full_{full_tag}.npy')
 
-        codes_path = os.path.join(feat_dir, 'codes_itq_128_train-cross.npy')
-        if not distractors and os.path.isfile(codes_path):
-            dbc = np.load(codes_path)
-            db, q = load(ds)
-            # Reconstruct Hamming tail beyond top-K2 without changing top-K2
-            from hashing import load_model, encode
-            train_other = 'rparis6k' if ds == 'roxford5k' else 'roxford5k'
-            model_path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                      'models', f'itq_128_train-{train_other}.npz')
-            if os.path.isfile(model_path):
-                qc = encode(q, load_model(model_path))
-                tail_src = hamming_ranks(qc, dbc)
-            else:
-                tail_src = np.argsort(-(db @ q.T), axis=0)
+        if os.path.isfile(sl_path):
+            shortlist = np.load(sl_path).astype(np.int64)  # (Q, K2_saved)
+        elif os.path.isfile(full_path):
+            full_s1 = np.load(full_path).astype(np.int64)
+            shortlist = full_s1[:100, :].T.copy()
+            return full_s1, shortlist
         else:
-            db, q = load(ds)
-            if distractors:
-                distr = np.load(os.path.join(DATA, 'features', distractors, 'db_gem.npy'))
-                db = np.concatenate([db, distr])
-            tail_src = np.argsort(-(db @ q.T), axis=0)
+            raise FileNotFoundError(f'Stage 1 shortlist not found: {sl_path}')
+
+        q_cnt = shortlist.shape[0]
+        if os.path.isfile(full_path):
+            # Correct Stage-1 evaluation: re-scored K1 followed by Hamming tail from stage1.py
+            tail_src = np.load(full_path).astype(np.int64)
+        else:
+            # Legacy fallback when ranks_stage1_full_*.npy was not generated yet
+            tail_src = None
+            m_tag = re.match(r'^([a-z-]+?)(\d+)$', tag)
+            if m_tag:
+                m_name, m_bits = m_tag.group(1), m_tag.group(2)
+                models_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'models')
+                train_other = 'rparis6k' if ds == 'roxford5k' else 'roxford5k'
+                candidates = [
+                    os.path.join(models_dir, f'{m_name}_{m_bits}_train-sfm120k.npz'),
+                    os.path.join(models_dir, f'{m_name}_{m_bits}_train-{train_other}.npz'),
+                ]
+                model_path = next((p for p in candidates if os.path.isfile(p)), None)
+                if model_path:
+                    from hashing import load_model, encode
+                    db, q = load(ds)
+                    if distractors:
+                        distr = np.load(os.path.join(DATA, 'features', distractors, 'db_gem.npy'))
+                        db = np.concatenate([db, distr])
+                    model = load_model(model_path)
+                    dbc, qc = encode(db, model), encode(q, model)
+                    # Break Hamming ties randomly so low IDs (test images) are not favoured
+                    rng = np.random.default_rng(0)
+                    n_db = len(dbc)
+                    tail_src = np.empty((n_db, len(qc)), dtype=np.int64)
+                    for qi in range(len(qc)):
+                        d = np.bitwise_count(np.bitwise_xor(dbc, qc[qi])).sum(axis=1).astype(np.int64)
+                        tail_src[:, qi] = np.argsort(d * n_db + rng.permutation(n_db))
+            if tail_src is None:
+                print(f'  [warn] {os.path.basename(full_path)} not found; falling back to exact GeM tail (optimistic)!')
+                db, q = load(ds)
+                if distractors:
+                    distr = np.load(os.path.join(DATA, 'features', distractors, 'db_gem.npy'))
+                    db = np.concatenate([db, distr])
+                tail_src = np.argsort(-(db @ q.T), axis=0)
 
         n_db = tail_src.shape[0]
         full = np.empty((n_db, q_cnt), dtype=np.int64)
@@ -237,10 +266,13 @@ def plot_k2_sweep(rows, default_min_inl, out_png):
     fig, axes = plt.subplots(1, 2, figsize=(12, 4.8))
     ax_map, ax_lat = axes
 
+    modes_avail = sorted({r[1] for r in rows})
+    plot_mode = 'exact' if 'exact' in modes_avail else (modes_avail[0] if modes_avail else 'exact')
+
     colors = {'roxford5k': '#1f77b4', 'rparis6k': '#d62728'}
     for ds in sorted({r[0] for r in rows}):
-        sub_base = [r for r in rows if r[0] == ds and r[1] == 'exact' and r[2] == 0]
-        sub = [r for r in rows if r[0] == ds and r[1] == 'exact' and r[2] > 0 and r[3] == default_min_inl]
+        sub_base = [r for r in rows if r[0] == ds and r[1] == plot_mode and r[2] == 0]
+        sub = [r for r in rows if r[0] == ds and r[1] == plot_mode and r[2] > 0 and r[3] == default_min_inl]
         sub.sort(key=lambda r: r[2])
         if not sub or not sub_base:
             continue
@@ -265,7 +297,7 @@ def plot_k2_sweep(rows, default_min_inl, out_png):
             ax_lat.set_xticks(x)
             ax_lat.set_xticklabels([str(k) for k in k2s])
 
-    ax_map.set_title(f'Stage 2 mAP vs K2 (exact shortlist, min_inliers={default_min_inl})')
+    ax_map.set_title(f'Stage 2 mAP vs K2 ({plot_mode} shortlist, min_inliers={default_min_inl})')
     ax_map.set_xlabel('Shortlist size K2')
     ax_map.set_ylabel('mAP (%)')
     ax_map.grid(True, alpha=0.3)
@@ -288,7 +320,7 @@ def main():
     ap = argparse.ArgumentParser(description='T3 #33 & #40: Stage 2 geometric re-ranking and K2 sweep.')
     ap.add_argument('--datasets', default='roxford5k,rparis6k')
     ap.add_argument('--shortlist', default='exact,stage1_itq128',
-                    help='comma-separated shortlist sources: exact,stage1_itq128')
+                    help='comma-separated shortlist sources: exact, stage1_itq128, stage1_itq256, stage1_learned256, ...')
     ap.add_argument('--k2-list', default='25,50,100,200')
     ap.add_argument('--min-inliers-list', default='8,12,15,20')
     ap.add_argument('--default-min-inliers', type=int, default=12)

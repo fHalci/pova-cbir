@@ -15,12 +15,13 @@ import os
 import re
 import shutil
 import sys
+import tempfile
 import time
 
 import cv2
 import numpy as np
 
-CIRTORCH = os.path.expanduser('~/cnnimageretrieval-pytorch')
+CIRTORCH = os.environ.get('CIRTORCH_ROOT', os.path.expanduser('~/cnnimageretrieval-pytorch'))
 sys.path.insert(0, CIRTORCH)
 
 _WORKER_SIFT = None
@@ -89,7 +90,7 @@ def _pack_and_save(tasks, out_dir, prefix, nfeatures, workers):
             kp_all[lo:hi] = kp_arr
             desc_all[lo:hi] = desc_arr
 
-    tmp_dir = f'/tmp/sift_tmp_{os.getpid()}_{prefix}'
+    tmp_dir = os.path.join(tempfile.gettempdir(), f'sift_tmp_{os.getpid()}_{prefix}')
     os.makedirs(tmp_dir, exist_ok=True)
     files = {
         f'{prefix}_sift_desc.npy': desc_all,
