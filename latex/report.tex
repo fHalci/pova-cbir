@@ -2,7 +2,7 @@
 
 \usepackage[utf8]{inputenc}
 \usepackage[T1]{fontenc}
-\usepackage[slovak]{babel}
+\usepackage[english]{babel}
 \usepackage{lmodern}
 \usepackage[margin=2.0cm,top=1.9cm,bottom=2.0cm]{geometry}
 
@@ -14,7 +14,7 @@
 \usepackage{float}
 \usepackage{enumitem}
 \usepackage{tikz}
-\usetikzlibrary{arrows.meta,positioning,shapes.geometric,babel}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric}
 \usepackage[hyphens]{url}
 \usepackage[hidelinks,breaklinks=true]{hyperref}
 
@@ -26,107 +26,185 @@
 % --- Graphics search paths ---
 \graphicspath{{../results/}{img/}}
 
-% --- Slovak bibliography heading ---
-\addto\captionsslovak{\renewcommand{\refname}{Literatúra}}
-
 \begin{document}
 
-% ==================== VUT FIT TITLE HEADER ====================
+% ==================== TITLE HEADER ====================
 \begin{center}
   {\small
-    VYSOKÉ UČENIE TECHNICKÉ V BRNE -- FAKULTA INFORMAČNÝCH TECHNOLÓGIÍ\\
-    POVa -- Počítačové vidění a analýza obrazu (2026/2027)
+    BRNO UNIVERSITY OF TECHNOLOGY -- FACULTY OF INFORMATION TECHNOLOGY\\
+    POVa -- Computer Vision and Image Analysis (2026/2027)
   }\\[0.8em]
   {\Large\bfseries
-    Rýchle a škálovateľné vyhľadávanie obrázkov na úrovni inštancií:\\
-    Učené binárne hašovanie s geometrickým preradením
+    Fast and Scalable Instance-Level Image Retrieval:\\
+    Learned Binary Hashing with Geometric Re-ranking
   }\\[0.7em]
   {\small
     Filip Halčišák (\texttt{xhalci02}),
     Matej Koscelník (\texttt{xkosce01}),
     Christian Saloň (\texttt{xsalon02})\\[0.2em]
-    Vedúci projektu: Ing. Michal Hradiš, Ph.D. \quad|\quad Dátum: \today
+    Project Supervisor: Ing. Michal Hradiš, Ph.D. \quad|\quad Date: \today
   }
 \end{center}
 \vspace{0.2em}
 \hrule
 \vspace{0.8em}
 
-% ==================== 1. DEFINÍCIA ÚLOHY ====================
-\section{Definícia úlohy}
-Cieľom projektu je navrhnúť a implementovať nástroj na rýchle vyhľadávanie obrázkov s podobným obsahom v rozsiahlych obrazových databázach. 
-Na rozdiel od sémantického vyhľadávania na úrovni kategórií (napr. ,,akákoľvek budova'') sa zameriavame na \textbf{vyhľadávanie na úrovni inštancií} 
-(\textit{instance-level retrieval}) -- pre zadaný dopytový obrázok (\textit{query}) má systém vrátiť všetky databázové obrázky zobrazujúce ten istý 
-objekt alebo scénu (napr. tú istú historickú budovu z iného uhla pohľadu, pri inom osvetlení alebo čiastočnom prekrytí).
+% ==================== 1. TASK DEFINITION ====================
+\section{Task Definition}
+The goal of the project is to design and implement a tool for fast retrieval of images with similar content in large-scale image databases.
+Unlike category-level semantic retrieval (e.g., ``any building''), we focus on \textbf{instance-level retrieval}---given a query image, the system must return all database images depicting the same object or scene (e.g., the same historical building from a different viewpoint, under different illumination, or with partial occlusion).
 
-Kľúčovými požiadavkami sú \textbf{rýchlosť odozvy} (nízka latencia dopytu v milisekundách) a \textbf{pamäťová škálovateľnosť} pri raste databázy až 
-na $100\,000$ obrázkov pri zachovaní kvality vyhľadávania blízkej nekomprimovaným deskriptorom. 
-Systém ukladá v operačnej pamäti (RAM) výhradne kompaktné binárne hašovacie kódy ($8$--$32\,\text{B}$ na obrázok), 
-zatiaľ čo plné globálne deskriptory a lokálne príznaky zostávajú na disku a načítavajú sa len pre úzky zoznam kandidátov. 
-Kvalitu a rýchlosť vyhodnocujeme na štandardných benchmarkoch \textit{Revisited Oxford5k} a \textit{Paris6k}~\cite{radenovic2018revisiting,philbin2007object}, 
-ich rozšíreniach o $10\text{k}$ a $100\text{k}$ distraktorov a na datasete \textit{INRIA Holidays}~\cite{jegou2008hamming}.
+The key requirements are \textbf{response speed} (low query latency in milliseconds) and \textbf{memory scalability} as the database grows up to $100\,000$ images while maintaining retrieval quality close to uncompressed descriptors.
+The system stores exclusively compact binary hash codes in main memory (RAM, $8$--$32\,\text{B}$ per image), whereas full global descriptors and local features remain on disk and are loaded only for a narrow shortlist of candidates.
+We evaluate quality and speed on standard benchmarks \textit{Revisited Oxford5k} and \textit{Paris6k}~\cite{radenovic2018revisiting,philbin2007object}, their extensions with $10\text{k}$ and $100\text{k}$ distractors, and the \textit{INRIA Holidays} dataset~\cite{jegou2008hamming}.
 
-% ==================== 2. PREHĽAD EXISTUJÚCICH RIEŠENÍ ====================
-\section{Prehľad existujúcich riešení a zdrojov}
-Existujúce prístupy k rozsiahlemu vyhľadávaniu obrázkov sa delia na metódy založené na lokálnych príznakoch,
- metódy založené na globálnych neurónových reprezentáciách s binárnym hašovaním a ich hybridné kombinácie:
+% ==================== 2. OVERVIEW OF EXISTING SOLUTIONS ====================
+\section{Overview of Existing Solutions and Sources}
+Existing approaches to large-scale image retrieval can be divided into methods based on local features, methods based on global neural representations with binary hashing, and their hybrid combinations:
 
 \begin{itemize}
-  \item \textbf{Lokálne príznaky a geometrické overenie:} Klasické systémy využívajú invariantné lokálne deskriptory ako \textit{SIFT}~\cite{lowe2004distinctive}, \textit{SURF}~\cite{bay2008speeded} alebo \textit{RootSIFT}~\cite{arandjelovic2012three} v kombinácii s vizuálnymi slovníkmi (BoVW) a rýchlym priestorovým párovaním (\textit{fast spatial matching}) pomocou RANSAC~\cite{philbin2007object,fischler1981random}. Na zvýšenie úplnosti (\textit{recall}) sa používa automatická expanzia dopytu (\textit{query expansion})~\cite{chum2007total}, ktorá priemeruje overené výsledky do nového dopytu. Pre detekciu takmer identických obrázkov a záberov navrhli Chum a kol.~\cite{chum2007scalable} škálovateľné schémy založené na min-hašovaní.
-  \item \textbf{Globálne CNN deskriptory a binárne hašovanie:} Moderné deskriptory ako \textit{ResNet101-GeM} trénované bez ľudskej anotácie na datasete \textit{SfM-120k}~\cite{radenovic2018fine} poskytujú kompaktný $2048$-rozmerný vektor s vysokou presnosťou. Pre ďalšie zrýchlenie sa používajú metódy učenia binárnych kódov: Lin a kol.~\cite{lin2015deep} (\textit{DeepBinaryCode}) pridávajú latentnú binárnu vrstvu do CNN; Guo a kol.~\cite{guo2016hash} učia sémantické hašovacie kódy pomocou konvolučných sietí; Qiu a kol.~\cite{qiu2017deep} využívajú generatívne adversariálne siete (\textit{DSH-GAN}). Medzi nesupervizované metódy patrí \textit{Iterative Quantization (ITQ)}~\cite{gong2013iterative}, ktorá rotuje PCA projekciu pre minimalizáciu kvantizačnej chyby.
-  \item \textbf{Kvantizačné a metrické indexy:} Alternatívou k binárnym kódom je produktová kvantizácia (\textit{IVF-PQ})~\cite{jegou2011product} implementovaná napr. v knižnici \textit{FAISS}~\cite{johnson2019billion} alebo distribuované metrické indexy ako systém \textit{MUFIN}~\cite{novak2008mufin}.
+  \item \textbf{Local features and geometric verification:} Classical systems use invariant local descriptors such as \textit{SIFT}~\cite{lowe2004distinctive}, \textit{SURF}~\cite{bay2008speeded}, or \textit{RootSIFT}~\cite{arandjelovic2012three} combined with visual vocabularies (BoVW) and fast spatial matching using RANSAC~\cite{philbin2007object,fischler1981random}. To improve recall, automatic query expansion~\cite{chum2007total} averages verified results into a new query. For detecting near-identical images and shots, Chum et al.~\cite{chum2007scalable} proposed scalable schemes based on min-hashing.
+  \item \textbf{Global CNN descriptors and binary hashing:} Modern descriptors such as \textit{ResNet101-GeM} trained without human annotation on \textit{SfM-120k}~\cite{radenovic2018fine} provide a compact $2048$-dimensional vector with high accuracy. For further speedup, binary code learning methods are used: Lin et al.~\cite{lin2015deep} (\textit{DeepBinaryCode}) add a latent binary layer to a CNN; Guo et al.~\cite{guo2016hash} learn semantic hash codes using convolutional networks; Qiu et al.~\cite{qiu2017deep} employ generative adversarial networks (\textit{DSH-GAN}). Unsupervised methods include \textit{Iterative Quantization (ITQ)}~\cite{gong2013iterative}, which rotates a PCA projection to minimize quantization error.
+  \item \textbf{Quantization and metric indices:} An alternative to binary codes is product quantization (\textit{IVF-PQ})~\cite{jegou2011product} implemented, e.g., in the \textit{FAISS} library~\cite{johnson2019billion}, or distributed metric indices such as the \textit{MUFIN} system~\cite{novak2008mufin}.
 \end{itemize}
 
-% ==================== 3. POPIS NÁŠHO RIEŠENIA ====================
-\newpage
-\section{Popis nášho riešenia}
+% ==================== 3. DESCRIPTION OF OUR SOLUTION ====================
+\section{Description of Our Solution}
+We designed a coarse-to-fine, two-stage retrieval pipeline that decouples ultra-fast candidate filtering in RAM from exact descriptor re-scoring and local geometric verification on disk (Figure~\ref{fig:pipeline}).
+Every database image is represented in RAM solely by a compact $b$-bit binary code ($8$--$32\,\text{B}$), while full global descriptors and local keypoints are stored on disk in memory-mapped arrays and accessed only for the top candidates.
 
-% ==================== 4. EXPERIMENTY A VYHODNOTENIE ====================
-\section{Experimenty a vyhodnotenie výsledkov}
-Experimenty vyhodnocujeme na benchmarkoch \textit{Revisited Oxford5k} (ROxford) a \textit{Revisited Paris6k} (RParis) v protokoloch \textit{Medium} a 
-\textit{Hard} ($70$ dopytov s orezaním podľa bounding boxov)~\cite{radenovic2018revisiting}, 
-na škálovacích podmnožinách s $10\text{k}$ a $100\text{k}$ distraktormi z \textit{R1M} a na datasete \textit{INRIA Holidays} 
-($1\,491$ obrázkov, $500$ dopytov)~\cite{jegou2008hamming}. Ako hlavné metriky sledujeme \textbf{mAP}, \textbf{mP@10}, \textbf{recall@$K_1$}, 
-latenciu 1. a 2. stupňa (ms/dopyt) a pamäťovú náročnosť v RAM a na disku. Výsledky porovnávame s presným GeM vyhľadávaním a baseline metódami z 
-knižnice \textit{FAISS} (\textit{Flat} a \textit{IVF-PQ} pri rovnakom počte bajtov na obrázok).
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}[
+    node distance=0.45cm and 0.40cm,
+    box/.style={
+      rectangle, rounded corners=2pt, draw=black, fill=white,
+      text width=2.20cm, align=center, font=\scriptsize, minimum height=1.05cm, inner sep=3pt
+    },
+    arr/.style={-{Stealth[length=2mm]}, semithick, draw=black}
+  ]
+    \node[box, text width=1.40cm] (q) {\textbf{Query}\\(image)};
+    \node[box, right=of q] (gem) {\textbf{ResNet101-GeM}\\global descriptor\\($2048$-D, $\ell_2$)};
+    \node[box, right=of gem] (hash) {\textbf{Binary Hashing}\\(LSH / ITQ /\\learned layer)};
+    \node[box, right=of hash] (ham) {\textbf{Hamming Top-$K_1$}\\+ GeM re-scoring\\(RAM $\rightarrow$ disk)};
+    \node[box, right=of ham] (sift) {\textbf{RootSIFT + RANSAC}\\affine verification\\(top-$K_2$ only)};
+    \node[box, right=of sift, text width=1.80cm] (rerank) {\textbf{Re-ranking}\\+ optional\\$\alpha$-QE};
 
-\subsection{Kvantitatívne vyhodnotenie}
+    \draw[arr] (q) -- (gem);
+    \draw[arr] (gem) -- (hash);
+    \draw[arr] (hash) -- (ham);
+    \draw[arr] (ham) -- (sift);
+    \draw[arr] (sift) -- (rerank);
+    \draw[arr, dashed] (rerank.south) -- ++(0,-0.45) -| node[pos=0.25, below, font=\scriptsize] {$\alpha$-QE: weighted average of verified results $\rightarrow$ new Stage~1 query} (ham.south);
+  \end{tikzpicture}
+  \caption{Two-stage retrieval architecture: Stage~1 performs fast Hamming filtering in RAM followed by exact GeM re-scoring on disk; Stage~2 applies affine RANSAC verification over local RootSIFT features for the top-$K_2$ candidates.}
+  \label{fig:pipeline}
+\end{figure}
 
+\subsection{Global Descriptors (ResNet101-GeM)}
+To obtain a compact, viewpoint-robust global image representation, we use a pretrained \textit{ResNet101} backbone with Generalized Mean (\textit{GeM}) pooling~\cite{radenovic2018fine}.
+GeM pooling aggregates spatial activations across each convolutional feature channel using a learnable exponent, smoothly interpolating between average pooling and max pooling to emphasize salient, instance-specific regions.
+In our pipeline (\texttt{extract\_gem.py}), descriptors are extracted at three image scales ($1$, $1/\sqrt{2}$, and $1/2$, with the longest side capped at $1024\,\text{px}$), averaged across scales, projected via supervised discriminative whitening learned on \textit{retrieval-SfM-120k}~\cite{radenovic2018fine}, and $\ell_2$-normalized.
+This yields $2048$-D \texttt{float32} vectors ($8\,192\,\text{B}$/image) stored on disk and read on demand via memory mapping (\texttt{DiskVectors}).
 
-% Pripravený blok pre vloženie vygenerovaných grafov z priečinka ../results/:
+\subsection{Stage 1: Binary Hashing and Hamming-Space Search}
+Exhaustive similarity search over uncompressed $2048$-D \texttt{float32} vectors requires $8\,\text{kB}$ per image in RAM and scales linearly with both database size and descriptor dimension.
+Stage~1 compresses each descriptor into a $b$-bit binary code ($b \in \{64, 128, 256\}$, i.e., $8$--$32\,\text{B}$ per image, achieving $256\times$--$1024\times$ compression).
+All hashing models in our system (\texttt{hashing.py}, \texttt{train\_hash.py}) share a unified linear inference form: each descriptor is centered by a learned mean, linearly projected to $b$ dimensions, and binarized by sign into bit-packed arrays.
+All learned parameters are fitted strictly on a $15\,000$-image subset of \textit{retrieval-SfM-120k} and never on the evaluation datasets:
+\begin{itemize}
+  \item \textbf{LSH (baseline):} Uses random Gaussian hyperplanes passing through the training mean as an untrained projection baseline.
+  \item \textbf{PCA-sign (ablation):} Projects descriptors onto the top-$b$ principal components of the centered training data without orthogonal rotation.
+  \item \textbf{ITQ~\cite{gong2013iterative}:} Starts from the PCA projection and applies $50$ iterations of alternating orthogonal rotation (via Procrustes SVD optimization) to minimize binary quantization error.
+  \item \textbf{Learned Hashing Layer (\texttt{train\_hash.py}):} Inspired by~\cite{lin2015deep}, we replace the classification head with a single linear projection followed by a $\tanh$ activation, initialized from ITQ and fine-tuned on positive and negative landmark pairs from \textit{retrieval-SfM-120k}.
+  Training uses a combined contrastive margin loss (margin $0.4$) and binary quantization penalty (weight $0.1$), with early stopping on $10\%$ held-out landmarks; afterwards, the learned weights and bias are converted back to the same linear projection format for bit-packed inference.
+\end{itemize}
+
+During online retrieval (\texttt{stage1.py}), \texttt{HammingIndex} keeps the packed codes in a contiguous columnar \texttt{uint64} layout in RAM and computes Hamming distances using vectorized bitwise XOR and hardware population counts ($8$ bytes at once).
+The top-$K_1$ candidates (default $K_1 = 1000$) are selected in linear time via partial sorting (\texttt{argpartition}), their full GeM vectors are read in sorted disk order from \texttt{DiskVectors}, and candidates are re-scored by exact cosine similarity to pass the top-$K_2 \ll K_1$ shortlist to Stage~2 (Figure~\ref{fig:memory}).
+
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}[
+    node distance=0.35cm and 1.15cm,
+    mem/.style={rectangle, draw=black, fill=white, rounded corners=2pt, text width=3.25cm, align=center, font=\scriptsize, inner sep=4pt, minimum height=1.15cm},
+    arr/.style={-{Stealth[length=2mm]}, semithick, draw=black}
+  ]
+    \node[mem] (ram) {\textbf{RAM: Binary Index}\\$N$ images $\times$ ($8$--$32\,\text{B}$/img)\\e.g., $3.2\,\text{MB}$ for $100\text{k}$ @ $256\text{b}$};
+    \node[mem, right=of ram] (gemdisk) {\textbf{Disk (mmap): GeM Vectors}\\Read only top-$K_1$ ($K_1 \le 1000$)\\$8\,192\,\text{B}$/img ($\approx 8\,\text{MB}$/query)};
+    \node[mem, right=of gemdisk] (siftdisk) {\textbf{Disk (mmap): SIFT Features}\\Read only top-$K_2$ ($K_2 \le 200$)\\$\approx 132\,\text{kB}$/img ($\le 1000$ kp)};
+
+    \draw[arr] (ram) -- node[above, font=\scriptsize] {Hamming} node[below, font=\scriptsize] {top-$K_1$} (gemdisk);
+    \draw[arr] (gemdisk) -- node[above, font=\scriptsize] {Cosine} node[below, font=\scriptsize] {top-$K_2$} (siftdisk);
+  \end{tikzpicture}
+  \caption{Memory hierarchy and candidate cascade: only compact binary codes reside in RAM, while full GeM and local SIFT descriptors remain memory-mapped on disk.}
+  \label{fig:memory}
+\end{figure}
+
+\subsection{Stage 2: Local Feature Matching, Geometric Verification, and Query Expansion}
+Global descriptors can confuse visually similar architectures or miss small, heavily occluded objects.
+Stage~2 geometrically verifies the top-$K_2$ candidates (e.g., $K_2 \in \{25, 50, 100, 200\}$) using local features (\texttt{extract\_sift.py}, \texttt{geom\_verify.py}, \texttt{stage2.py}).
+
+\textbf{Offline SIFT storage and RootSIFT:} For each image, we extract up to $1\,000$ strongest SIFT~\cite{lowe2004distinctive} keypoints (cropping queries to their annotated bounding boxes) and store descriptors as \texttt{uint8} alongside \texttt{float32} keypoint geometry (position, scale, orientation) and \texttt{int64} offsets in flat \texttt{mmap}-friendly arrays ($\approx 132\,\text{kB}$/image).
+Upon loading, descriptors are converted to \textit{RootSIFT}~\cite{arandjelovic2012three} via $\ell_1$ normalization, element-wise square root, and $\ell_2$ normalization so that Euclidean matching corresponds to the Hellinger kernel.
+Tentative correspondences are found via vectorized matrix multiplication and filtered by Lowe's ratio test (threshold $0.8$).
+
+\textbf{Geometric verification:} We fit a 2D affine transformation with a $15\,\text{px}$ reprojection threshold, plausible scale/area determinant bounds ($0.02$ to $50$), least-squares refit over the consensus set, and unique-keypoint inlier deduplication (preventing repeated keypoints at the same pixel from inflating inlier counts).
+We implement two fast verifiers in \texttt{geom\_verify.py}:
+\begin{itemize}
+  \item \textbf{Batched 3-point affine RANSAC~\cite{fischler1981random}:} Evaluates $128$ random point triplets in parallel using vectorized linear solves, filtering collinear triplets and using adaptive early stopping ($0.995$ confidence, max $500$ iterations).
+  \item \textbf{Deterministic 1-pair similarity + affine refit:} Uses each match's SIFT scale ratio and orientation difference to generate a single-correspondence similarity hypothesis, then refines the top hypotheses with a two-pass affine least-squares fit.
+\end{itemize}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.92\textwidth]{ransac_sanity_check.png}
+  \caption{Stage~2 geometric verification sanity check on ROxford5k: raw RootSIFT ratio-test matches (top) versus affine RANSAC inliers (bottom) for a positive pair (left) and a negative pair (right). Spurious raw matches on negative pairs are suppressed, and enforcing a minimum inlier threshold $\tau_{\text{inl}}$ separates true geometric matches from coincidental alignments.}
+  \label{fig:ransac_visual}
+\end{figure}
+
+\textbf{Re-ranking and $\alpha$-QE:} Candidates reaching at least $\tau_{\text{inl}}$ unique inliers are promoted to the top of the ranking sorted by descending inlier count (tie-broken by Stage~1 GeM score), while remaining candidates preserve their Stage~1 order.
+Optionally, one round of $\alpha$-weighted query expansion~\cite{radenovic2018fine,chum2007total} averages the verified top descriptors with similarity weights into an expanded query and re-queries Stage~1 without repeating Stage~2.
+
+% ==================== 4. EXPERIMENTS AND EVALUATION ====================
+\section{Experiments and Evaluation of Results}
+We evaluate the experiments on the \textit{Revisited Oxford5k} (ROxford) and \textit{Revisited Paris6k} (RParis) benchmarks under the \textit{Medium} and \textit{Hard} protocols ($70$ queries cropped to the provided bounding boxes)~\cite{radenovic2018revisiting}, on scalability subsets with $10\text{k}$ and $100\text{k}$ distractors from \textit{R1M}, and on the \textit{INRIA Holidays} dataset ($1\,491$ images, $500$ queries)~\cite{jegou2008hamming}. As primary metrics we track \textbf{mAP}, \textbf{mP@10}, \textbf{recall@$K_1$}, Stage~1 and Stage~2 latency (ms/query), and memory footprint in RAM and on disk. We compare our results against exact GeM retrieval and baselines from the \textit{FAISS} library (\textit{Flat} and \textit{IVF-PQ} at equal bytes per image).
+
+\subsection{Quantitative Evaluation}
+
+% Prepared block for inserting generated plots from ../results/:
 % \begin{figure}[H]
 %   \centering
 %   \includegraphics[width=0.48\textwidth]{ram_vs_map.png}\hfill
 %   \includegraphics[width=0.48\textwidth]{distractor_robustness.png}
-%   \caption{Vľavo: kompromis medzi pamäťou v RAM a mAP. Vpravo: vplyv rastúceho počtu distraktorov ($5\text{k} \rightarrow 100\text{k}$).}
+%   \caption{Left: trade-off between RAM memory and mAP. Right: impact of increasing distractor count ($5\text{k} \rightarrow 100\text{k}$).}
 %   \label{fig:ablation}
 % \end{figure}
 
-% ==================== 5. ROLE ČLENOV TÍMU ====================
-\section{Role členov tímu}
-Práca v tíme bola rozdelená paralelne na základe vopred definovaných súborových rozhraní (zoznamy obrázkov, matice deskriptorov a rebríčkov $Q \times K$):
+% ==================== 5. TEAM MEMBER ROLES ====================
+\section{Team Member Roles}
+Work within the team was divided in parallel based on predefined file interfaces (image lists, descriptor matrices, and $Q \times K$ ranking matrices):
 
 \begin{table}[H]
   \centering
-  \caption{Rozdelenie zodpovedností medzi členmi tímu.}
+  \caption{Division of responsibilities among team members.}
   \label{tab:roles}
   \small
   \begin{tabularx}{\textwidth}{@{}llX@{}}
     \toprule
-    \textbf{Člen tímu} & \textbf{Login} & \textbf{Zodpovednosť v projekte} \\
+    \textbf{Team Member} & \textbf{Login} & \textbf{Responsibilities in the Project} \\
     \midrule
-    Filip Halčišák   & \texttt{xhalci02} & Globálne deskriptory (\textit{ResNet101-GeM}) na GPU, binárne hašovanie (\textit{LSH}, \textit{ITQ}, trénovanie učenej hašovacej vrstvy), bitovo zbalený Hammingov index a ablácie dĺžky kódu $b$. \\
-    Matej Koscelník  & \texttt{xkosce01} & Lokálne príznaky a geometrické overenie: paralelná extrakcia a \textit{mmap} ukladanie \textit{RootSIFT}, vektorizované párovanie, vlastný $3$-bodový afinný \textit{RANSAC} a analýza latencie/presnosti vs. $K_2$. \\
-    Christian Saloň  & \texttt{xsalon02} & Evaluačný a benchmarkovací framework, datasety a podmnožiny distraktorov ($10\text{k}$, $100\text{k}$), \textit{FAISS} baseline (\textit{Flat}, \textit{IVF-PQ}), $\alpha$-QE expanzia dopytu, škálovacie experimenty a demo aplikácia. \\
+    Filip Halčišák   & \texttt{xhalci02} & Global descriptors (\textit{ResNet101-GeM}) on GPU, binary hashing (\textit{LSH}, \textit{ITQ}, training of the learned hashing layer), bit-packed Hamming index, and code-length $b$ ablations. \\
+    Matej Koscelník  & \texttt{xkosce01} & Local features and geometric verification: parallel extraction and \textit{mmap} storage of \textit{RootSIFT}, vectorized matching, custom $3$-point affine \textit{RANSAC}, and latency/accuracy analysis vs.\ $K_2$. \\
+    Christian Saloň  & \texttt{xsalon02} & Evaluation and benchmarking framework, datasets and distractor subsets ($10\text{k}$, $100\text{k}$), \textit{FAISS} baselines (\textit{Flat}, \textit{IVF-PQ}), $\alpha$-QE query expansion, scaling experiments, and demo application. \\
     \bottomrule
   \end{tabularx}
 \end{table}
 
-% ==================== 6. POUŽITIE AI NÁSTROJOV ====================
-\section{Použitie AI nástrojov pri implementácii a experimentoch}
+% ==================== 6. USE OF AI TOOLS ====================
+\section{Use of AI Tools in Implementation and Experiments}
 
-
-% ==================== LITERATÚRA ====================
+% ==================== REFERENCES ====================
 \bibliographystyle{unsrt}
 \bibliography{literatura}
 
