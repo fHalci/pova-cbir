@@ -1,0 +1,133 @@
+\documentclass[10pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[slovak]{babel}
+\usepackage{lmodern}
+\usepackage[margin=2.0cm,top=1.9cm,bottom=2.0cm]{geometry}
+
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{multirow}
+\usepackage{float}
+\usepackage{enumitem}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,babel}
+\usepackage[hyphens]{url}
+\usepackage[hidelinks,breaklinks=true]{hyperref}
+
+% --- Typography & spacing ---
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\setlist[itemize]{nosep,leftmargin=1.3em,topsep=2pt,partopsep=0pt}
+
+% --- Graphics search paths ---
+\graphicspath{{../results/}{img/}}
+
+% --- Slovak bibliography heading ---
+\addto\captionsslovak{\renewcommand{\refname}{Literatúra}}
+
+\begin{document}
+
+% ==================== VUT FIT TITLE HEADER ====================
+\begin{center}
+  {\small
+    VYSOKÉ UČENIE TECHNICKÉ V BRNE -- FAKULTA INFORMAČNÝCH TECHNOLÓGIÍ\\
+    POVa -- Počítačové vidění a analýza obrazu (2026/2027)
+  }\\[0.8em]
+  {\Large\bfseries
+    Rýchle a škálovateľné vyhľadávanie obrázkov na úrovni inštancií:\\
+    Učené binárne hašovanie s geometrickým preradením
+  }\\[0.7em]
+  {\small
+    Filip Halčišák (\texttt{xhalci02}),
+    Matej Koscelník (\texttt{xkosce01}),
+    Christian Saloň (\texttt{xsalon02})\\[0.2em]
+    Vedúci projektu: Ing. Michal Hradiš, Ph.D. \quad|\quad Dátum: \today
+  }
+\end{center}
+\vspace{0.2em}
+\hrule
+\vspace{0.8em}
+
+% ==================== 1. DEFINÍCIA ÚLOHY ====================
+\section{Definícia úlohy}
+Cieľom projektu je navrhnúť a implementovať nástroj na rýchle vyhľadávanie obrázkov s podobným obsahom v rozsiahlych obrazových databázach. 
+Na rozdiel od sémantického vyhľadávania na úrovni kategórií (napr. ,,akákoľvek budova'') sa zameriavame na \textbf{vyhľadávanie na úrovni inštancií} 
+(\textit{instance-level retrieval}) -- pre zadaný dopytový obrázok (\textit{query}) má systém vrátiť všetky databázové obrázky zobrazujúce ten istý 
+objekt alebo scénu (napr. tú istú historickú budovu z iného uhla pohľadu, pri inom osvetlení alebo čiastočnom prekrytí).
+
+Kľúčovými požiadavkami sú \textbf{rýchlosť odozvy} (nízka latencia dopytu v milisekundách) a \textbf{pamäťová škálovateľnosť} pri raste databázy až 
+na $100\,000$ obrázkov pri zachovaní kvality vyhľadávania blízkej nekomprimovaným deskriptorom. 
+Systém ukladá v operačnej pamäti (RAM) výhradne kompaktné binárne hašovacie kódy ($8$--$32\,\text{B}$ na obrázok), 
+zatiaľ čo plné globálne deskriptory a lokálne príznaky zostávajú na disku a načítavajú sa len pre úzky zoznam kandidátov. 
+Kvalitu a rýchlosť vyhodnocujeme na štandardných benchmarkoch \textit{Revisited Oxford5k} a \textit{Paris6k}~\cite{radenovic2018revisiting,philbin2007object}, 
+ich rozšíreniach o $10\text{k}$ a $100\text{k}$ distraktorov a na datasete \textit{INRIA Holidays}~\cite{jegou2008hamming}.
+
+% ==================== 2. PREHĽAD EXISTUJÚCICH RIEŠENÍ ====================
+\section{Prehľad existujúcich riešení a zdrojov}
+Existujúce prístupy k rozsiahlemu vyhľadávaniu obrázkov sa delia na metódy založené na lokálnych príznakoch,
+ metódy založené na globálnych neurónových reprezentáciách s binárnym hašovaním a ich hybridné kombinácie:
+
+\begin{itemize}
+  \item \textbf{Lokálne príznaky a geometrické overenie:} Klasické systémy využívajú invariantné lokálne deskriptory ako \textit{SIFT}~\cite{lowe2004distinctive}, \textit{SURF}~\cite{bay2008speeded} alebo \textit{RootSIFT}~\cite{arandjelovic2012three} v kombinácii s vizuálnymi slovníkmi (BoVW) a rýchlym priestorovým párovaním (\textit{fast spatial matching}) pomocou RANSAC~\cite{philbin2007object,fischler1981random}. Na zvýšenie úplnosti (\textit{recall}) sa používa automatická expanzia dopytu (\textit{query expansion})~\cite{chum2007total}, ktorá priemeruje overené výsledky do nového dopytu. Pre detekciu takmer identických obrázkov a záberov navrhli Chum a kol.~\cite{chum2007scalable} škálovateľné schémy založené na min-hašovaní.
+  \item \textbf{Globálne CNN deskriptory a binárne hašovanie:} Moderné deskriptory ako \textit{ResNet101-GeM} trénované bez ľudskej anotácie na datasete \textit{SfM-120k}~\cite{radenovic2018fine} poskytujú kompaktný $2048$-rozmerný vektor s vysokou presnosťou. Pre ďalšie zrýchlenie sa používajú metódy učenia binárnych kódov: Lin a kol.~\cite{lin2015deep} (\textit{DeepBinaryCode}) pridávajú latentnú binárnu vrstvu do CNN; Guo a kol.~\cite{guo2016hash} učia sémantické hašovacie kódy pomocou konvolučných sietí; Qiu a kol.~\cite{qiu2017deep} využívajú generatívne adversariálne siete (\textit{DSH-GAN}). Medzi nesupervizované metódy patrí \textit{Iterative Quantization (ITQ)}~\cite{gong2013iterative}, ktorá rotuje PCA projekciu pre minimalizáciu kvantizačnej chyby.
+  \item \textbf{Kvantizačné a metrické indexy:} Alternatívou k binárnym kódom je produktová kvantizácia (\textit{IVF-PQ})~\cite{jegou2011product} implementovaná napr. v knižnici \textit{FAISS}~\cite{johnson2019billion} alebo distribuované metrické indexy ako systém \textit{MUFIN}~\cite{novak2008mufin}.
+\end{itemize}
+
+% ==================== 3. POPIS NÁŠHO RIEŠENIA ====================
+\newpage
+\section{Popis nášho riešenia}
+
+% ==================== 4. EXPERIMENTY A VYHODNOTENIE ====================
+\section{Experimenty a vyhodnotenie výsledkov}
+Experimenty vyhodnocujeme na benchmarkoch \textit{Revisited Oxford5k} (ROxford) a \textit{Revisited Paris6k} (RParis) v protokoloch \textit{Medium} a 
+\textit{Hard} ($70$ dopytov s orezaním podľa bounding boxov)~\cite{radenovic2018revisiting}, 
+na škálovacích podmnožinách s $10\text{k}$ a $100\text{k}$ distraktormi z \textit{R1M} a na datasete \textit{INRIA Holidays} 
+($1\,491$ obrázkov, $500$ dopytov)~\cite{jegou2008hamming}. Ako hlavné metriky sledujeme \textbf{mAP}, \textbf{mP@10}, \textbf{recall@$K_1$}, 
+latenciu 1. a 2. stupňa (ms/dopyt) a pamäťovú náročnosť v RAM a na disku. Výsledky porovnávame s presným GeM vyhľadávaním a baseline metódami z 
+knižnice \textit{FAISS} (\textit{Flat} a \textit{IVF-PQ} pri rovnakom počte bajtov na obrázok).
+
+\subsection{Kvantitatívne vyhodnotenie}
+
+
+% Pripravený blok pre vloženie vygenerovaných grafov z priečinka ../results/:
+% \begin{figure}[H]
+%   \centering
+%   \includegraphics[width=0.48\textwidth]{ram_vs_map.png}\hfill
+%   \includegraphics[width=0.48\textwidth]{distractor_robustness.png}
+%   \caption{Vľavo: kompromis medzi pamäťou v RAM a mAP. Vpravo: vplyv rastúceho počtu distraktorov ($5\text{k} \rightarrow 100\text{k}$).}
+%   \label{fig:ablation}
+% \end{figure}
+
+% ==================== 5. ROLE ČLENOV TÍMU ====================
+\section{Role členov tímu}
+Práca v tíme bola rozdelená paralelne na základe vopred definovaných súborových rozhraní (zoznamy obrázkov, matice deskriptorov a rebríčkov $Q \times K$):
+
+\begin{table}[H]
+  \centering
+  \caption{Rozdelenie zodpovedností medzi členmi tímu.}
+  \label{tab:roles}
+  \small
+  \begin{tabularx}{\textwidth}{@{}llX@{}}
+    \toprule
+    \textbf{Člen tímu} & \textbf{Login} & \textbf{Zodpovednosť v projekte} \\
+    \midrule
+    Filip Halčišák   & \texttt{xhalci02} & Globálne deskriptory (\textit{ResNet101-GeM}) na GPU, binárne hašovanie (\textit{LSH}, \textit{ITQ}, trénovanie učenej hašovacej vrstvy), bitovo zbalený Hammingov index a ablácie dĺžky kódu $b$. \\
+    Matej Koscelník  & \texttt{xkosce01} & Lokálne príznaky a geometrické overenie: paralelná extrakcia a \textit{mmap} ukladanie \textit{RootSIFT}, vektorizované párovanie, vlastný $3$-bodový afinný \textit{RANSAC} a analýza latencie/presnosti vs. $K_2$. \\
+    Christian Saloň  & \texttt{xsalon02} & Evaluačný a benchmarkovací framework, datasety a podmnožiny distraktorov ($10\text{k}$, $100\text{k}$), \textit{FAISS} baseline (\textit{Flat}, \textit{IVF-PQ}), $\alpha$-QE expanzia dopytu, škálovacie experimenty a demo aplikácia. \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+% ==================== 6. POUŽITIE AI NÁSTROJOV ====================
+\section{Použitie AI nástrojov pri implementácii a experimentoch}
+
+
+% ==================== LITERATÚRA ====================
+\bibliographystyle{unsrt}
+\bibliography{literatura}
+
+\end{document}
