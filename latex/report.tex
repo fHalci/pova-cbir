@@ -182,13 +182,12 @@ As primary metrics we track \textbf{mAP}, \textbf{mP@10}, \textbf{recall@$K_1$},
 \input{stage2_results}
 
 % Prepared block for inserting generated plots from ../results/:
-% \begin{figure}[H]
-%   \centering
-%   \includegraphics[width=0.48\textwidth]{ram_vs_map.png}\hfill
-%   \includegraphics[width=0.48\textwidth]{distractor_robustness.png}
-%   \caption{Left: trade-off between RAM memory and mAP. Right: impact of increasing distractor count ($5\text{k} \rightarrow 100\text{k}$).}
-%   \label{fig:ablation}
-% \end{figure}
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.9\textwidth]{ram_vs_map.png}
+  \caption{This figure compares the CLIP and Exact GeM baselines against our two-stage pipeline. Exact GeM uses 2048D float32 vectors and achieves the best overall results. CLIP uses 512D float32 vectors. On the RParis6k dataset, it achieves results comparable to our pipeline while using $128\times$ more memory, whereas on ROxford5k it performs significantly worse. FAISS matches Exact GeM's accuracy while using $512\times$ less memory, and our two-stage pipeline performs only slightly worse than FAISS.}
+  \label{fig:ram_vs_map}
+\end{figure}
 
 % ==================== 5. TEAM MEMBER ROLES ====================
 \section{Team Member Roles}
@@ -205,7 +204,7 @@ Work within the team was divided in parallel based on predefined file interfaces
     \midrule
     Filip Halčišák   & \texttt{xhalci02} & Global descriptors (\textit{ResNet101-GeM}) on GPU, binary hashing (\textit{LSH}, \textit{ITQ}, training of the learned hashing layer), bit-packed Hamming index, and code-length $b$ ablations. \\
     Matej Koscelník  & \texttt{xkosce01} & Local features and geometric verification: parallel extraction and \textit{mmap} storage of \textit{RootSIFT}, vectorized matching, custom $3$-point affine \textit{RANSAC}, and latency/accuracy analysis vs.\ $K_2$. \\
-    Christian Saloň  & \texttt{xsalon02} & Evaluation and benchmarking framework, datasets and distractor subsets ($10\text{k}$, $100\text{k}$), \textit{FAISS} baselines (\textit{Flat}, \textit{IVF-PQ}), $\alpha$-QE query expansion, scaling experiments, and demo application. \\
+    Christian Saloň  & \texttt{xsalon02} & Evaluation and benchmarking framework, datasets and distractor subsets ($10\text{k}$, $100\text{k}$), \textit{CLIP}, \textit{FAISS} baselines (\textit{Flat}, \textit{IVF-PQ}), scaling experiments, and demo application. \\
     \bottomrule
   \end{tabularx}
 \end{table}
@@ -218,7 +217,8 @@ The AI-assisted analysis also found two problems in our evaluation that we corre
 
 Matej Koscelník used Gemini and NotebookLM for literature research, looking up relevant papers and reference implementations, setting up the \LaTeX{} and Google Colab environments, and generating interactive HTML guides to study and explain the underlying problem domain, pipeline architecture, and experimental outputs.
 All Stage~2 experiments, ablations, and verification checks (against \texttt{cv2.estimateAffine2D} and synthetic affine transforms) were executed on our datasets in the Google Colab environment and reviewed manually.
-% TODO Christian: ...
+
+Christian Saloň used Gemini for research purposes. It was also used for helping to understand libraries such as \texttt{faiss}, \texttt{gradio}, \texttt{numpy} and \texttt{matplotlib}. AI helped with the \texttt{gradio} part of the demo app. AI helped with the \texttt{matplotlib} part of the benchmark plotting script.
 
 % ==================== REFERENCES ====================
 \bibliographystyle{unsrt}
