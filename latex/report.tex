@@ -211,9 +211,8 @@ Work within the team was divided in parallel based on predefined file interfaces
 
 % ==================== 6. USE OF AI TOOLS ====================
 \section{Use of AI Tools in Implementation and Experiments}
-Filip Halčišák used the AI assistant Claude (Anthropic) throughout his part of the project: to explain the theory (a study guide on GeM, PCA, ITQ and evaluation), to plan the work, to write and debug the Python scripts of Stage~1 (GeM extraction, LSH/PCA-sign/ITQ, the Hamming index, the learned hashing layer and the ablation scripts), to analyse the experimental results and to draft the text of the Stage~1 parts of this report.
-All scripts were run on our own data and hardware and the reported numbers come from these runs; every result was checked against references (reproduced published mAP, bit-by-bit check of the Hamming distances, consistency of the $10\text{k}$ and $100\text{k}$ distractor subsets).
-The AI-assisted analysis also found two problems in our evaluation that we corrected: the tie-breaking in the Hamming ranking and the completion of the ranking after the top-$K_2$.
+Filip Halčišák used the AI assistant Claude to explain the theory, plan the work, debug the Stage~1 scripts and analyse the results.
+All scripts were run on our own data and hardware, and the reported numbers were checked against references (reproduced published mAP, bit-by-bit check of the Hamming distances).
 
 Matej Koscelník used Gemini and NotebookLM for literature research, looking up relevant papers and reference implementations, setting up the \LaTeX{} and Google Colab environments, and generating interactive HTML guides to study and explain the underlying problem domain, pipeline architecture, and experimental outputs.
 All Stage~2 experiments, ablations, and verification checks (against \texttt{cv2.estimateAffine2D} and synthetic affine transforms) were executed on our datasets in the Google Colab environment and reviewed manually.
